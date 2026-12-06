@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Search
@@ -29,7 +30,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.sadaftube.app.R
+import io.sadaftube.app.data.extractor.FeedPage
 import io.sadaftube.app.data.extractor.YouTubeExtractorService
 import io.sadaftube.app.domain.model.AppSettings
 import io.sadaftube.app.domain.model.VideoItem
@@ -62,35 +66,97 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     var videos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
+    var currentPage by remember { mutableStateOf<FeedPage?>(null) }
+    var refreshCount by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(true) }
     var isRefreshing by remember { mutableStateOf(false) }
+    var isLoadingMore by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
     fun loadFeed(refresh: Boolean = false) {
         scope.launch {
-            if (refresh) isRefreshing = true else isLoading = true
-            errorMessage = null
-            val result = if (isSignedIn && !settings.incognitoMode && !settings.musicModeActive && accountFeedLoader != null) {
-                val accRes = accountFeedLoader()
-                if (accRes.isSuccess && accRes.getOrNull().orEmpty().isNotEmpty()) {
-                    accRes
-                } else {
-                    extractorService.getTrending(musicOnly = false)
-                }
+            val nextRefreshCount = if (refresh) refreshCount + 1 else 0
+            if (refresh) {
+                isRefreshing = true
+                refreshCount = nextRefreshCount
             } else {
-                extractorService.getTrending(musicOnly = settings.musicModeActive)
+                isLoading = true
+                refreshCount = 0
             }
-            result
-                .onSuccess { list -> videos = list }
-                .onFailure { err -> errorMessage = err.localizedMessage ?: "Failed to load feed" }
+            errorMessage = null
+
+            val useAccount = isSignedIn && !settings.incognitoMode && !settings.musicModeActive && accountFeedLoader != null
+            if (useAccount) {
+                val accRes = accountFeedLoader!!.invoke()
+                val accVideos = accRes.getOrNull().orEmpty()
+                if (accVideos.isNotEmpty()) {
+                    videos = if (refresh) accVideos.shuffled() else accVideos
+                    currentPage = FeedPage(videos = videos, musicOnly = false, fallbackIndex = nextRefreshCount)
+                    isLoading = false
+                    isRefreshing = false
+                    return@launch
+                }
+            }
+
+            extractorService.getHomeFeedPage(
+                musicOnly = settings.musicModeActive,
+                refreshCount = nextRefreshCount
+            )
+                .onSuccess { page ->
+                    currentPage = page
+                    videos = page.videos
+                    if (refresh) {
+                        listState.scrollToItem(0)
+                    }
+                }
+                .onFailure { err ->
+                    if (videos.isEmpty()) {
+                        errorMessage = err.localizedMessage ?: "Failed to load feed"
+                    }
+                }
             isLoading = false
             isRefreshing = false
         }
     }
 
+    fun loadMore() {
+        val page = currentPage ?: return
+        if (isLoadingMore || isLoading || isRefreshing) return
+        scope.launch {
+            isLoadingMore = true
+            extractorService.loadMoreHomeFeed(page)
+                .onSuccess { nextPage ->
+                    currentPage = nextPage
+                    val existingIds = videos.map { it.id }.toHashSet()
+                    val newOnes = nextPage.videos.filter { it.id !in existingIds }
+                    if (newOnes.isNotEmpty()) {
+                        videos = videos + newOnes
+                    }
+                }
+            isLoadingMore = false
+        }
+    }
+
     LaunchedEffect(settings.musicModeActive, isSignedIn, settings.incognitoMode) {
+        videos = emptyList()
+        currentPage = null
         loadFeed(refresh = false)
+    }
+
+    val shouldLoadMore by remember {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 4 && lastVisible >= total - 3
+        }
+    }
+
+    LaunchedEffect(shouldLoadMore) {
+        if (shouldLoadMore && !isLoading && !isLoadingMore && videos.isNotEmpty()) {
+            loadMore()
+        }
     }
 
     Scaffold(
@@ -194,6 +260,7 @@ fun HomeScreen(
                     }
                     else -> {
                         LazyColumn(
+                            state = listState,
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(bottom = 16.dp)
                         ) {
@@ -214,6 +281,19 @@ fun HomeScreen(
                                         if (video.channelId.isNotBlank()) onChannelClick(video.channelId)
                                     }
                                 )
+                            }
+                            if (isLoadingMore) {
+                                item(key = "loading_more") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                                    }
+                                }
                             }
                         }
                     }

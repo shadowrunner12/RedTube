@@ -1,6 +1,6 @@
 # Architectural & Engineering Decisions
 
-## 1. Extractor: NewPipeExtractor (`v0.25.2`)
+## 1. Extractor: NewPipeExtractor (`v0.27.1`)
 - **Decision**: Use `com.github.TeamNewPipe:NewPipeExtractor` over JitPack with a clean `OkHttpDownloader` and an in-memory LRU cache (20-minute TTL).
 - **Rationale**: NewPipeExtractor is the most actively maintained JVM YouTube extractor (covering streams, adaptive audio tracks with `AudioTrackType.ORIGINAL`, Shorts, Music search, and channels). Because it is GPL-3.0, RedTube is licensed under GPL-3.0.
 - **Maintenance risk**: YouTube frequently changes page structures and signature/poToken checks. We surface a friendly retry UI and an in-app "Update extractor / Report issue" link + cache-clear button in Settings.

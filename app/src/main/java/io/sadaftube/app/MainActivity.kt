@@ -3,6 +3,7 @@ package io.sadaftube.app
 import android.app.PictureInPictureParams
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
@@ -25,6 +26,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -86,6 +88,7 @@ import io.sadaftube.app.ui.screens.SearchScreen
 import io.sadaftube.app.ui.screens.SettingsScreen
 import io.sadaftube.app.ui.screens.ShortsScreen
 import io.sadaftube.app.ui.screens.SubscriptionsScreen
+import io.sadaftube.app.ui.theme.BidiUtils
 import io.sadaftube.app.ui.theme.SadafTubeTheme
 import kotlinx.coroutines.launch
 
@@ -140,6 +143,14 @@ class MainActivity : AppCompatActivity() {
 
             LaunchedEffect(settings) {
                 appContainer.playerController.updateSettings(settings)
+            }
+
+            LaunchedEffect(playerState.isFullscreen, settings.autoRotateFullscreen) {
+                requestedOrientation = if (playerState.isFullscreen && settings.autoRotateFullscreen) {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
             }
 
             SadafTubeTheme(
@@ -268,6 +279,7 @@ private fun SadafTubeRoot(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 Column {
                     AnimatedVisibility(
@@ -423,6 +435,9 @@ private fun SadafTubeRoot(
                         onOriginalAudioLockChange = { scope.launch { container.settingsRepository.setOriginalAudioLock(it) } },
                         onDefaultQualityChange = { scope.launch { container.settingsRepository.setDefaultQualityHeight(it) } },
                         onDefaultSpeedChange = { scope.launch { container.settingsRepository.setDefaultPlaybackSpeed(it) } },
+                        onAutoRotateFullscreenChange = { scope.launch { container.settingsRepository.setAutoRotateFullscreen(it) } },
+                        onDoubleTapSeekChange = { scope.launch { container.settingsRepository.setDoubleTapSeekSeconds(it) } },
+                        onKeepScreenOnChange = { scope.launch { container.settingsRepository.setKeepScreenOn(it) } },
                         onClearStreamCache = { container.extractorService.clearCache() },
                         isSignedIn = session != null,
                         onSignInClick = { navController.navigate(Routes.SIGN_IN) },
@@ -483,26 +498,39 @@ private fun SadafTubeRoot(
     }
 
     downloadTarget?.let { video ->
+        val muxedQualities = playerState.streamDetails?.muxedStreams
+            ?.filter { it.height > 0 }
+            ?.distinctBy { it.height }
+            ?.sortedByDescending { it.height }
+            .orEmpty()
+        val qualityHeights = if (muxedQualities.isNotEmpty()) {
+            muxedQualities.map { it.height }
+        } else {
+            listOf(720, 480, 360)
+        }
+
         ModalBottomSheet(onDismissRequest = { downloadTarget = null }) {
             Text(
-                text = stringResource(R.string.download),
+                text = stringResource(R.string.choose_download_quality),
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
             )
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.download_video)) },
-                leadingContent = { Icon(Icons.Rounded.VideoFile, contentDescription = null) },
-                modifier = Modifier.clickable {
-                    container.downloadManager.enqueueDownload(video, audioOnly = false)
-                    Toast.makeText(context, context.getString(R.string.download_started), Toast.LENGTH_SHORT).show()
-                    downloadTarget = null
-                }
-            )
+            qualityHeights.forEach { height ->
+                ListItem(
+                    headlineContent = { Text("${BidiUtils.ltr("${height}p")} • MP4") },
+                    leadingContent = { Icon(Icons.Rounded.VideoFile, contentDescription = null) },
+                    modifier = Modifier.clickable {
+                        container.downloadManager.enqueueDownload(video, audioOnly = false, preferredHeight = height)
+                        Toast.makeText(context, context.getString(R.string.download_started), Toast.LENGTH_SHORT).show()
+                        downloadTarget = null
+                    }
+                )
+            }
             ListItem(
                 headlineContent = { Text(stringResource(R.string.download_audio)) },
                 leadingContent = { Icon(Icons.Rounded.Headphones, contentDescription = null) },
                 modifier = Modifier.clickable {
-                    container.downloadManager.enqueueDownload(video, audioOnly = true)
+                    container.downloadManager.enqueueDownload(video, audioOnly = true, preferredHeight = 0)
                     Toast.makeText(context, context.getString(R.string.download_started), Toast.LENGTH_SHORT).show()
                     downloadTarget = null
                 }

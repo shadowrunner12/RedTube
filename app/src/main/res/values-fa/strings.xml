@@ -116,9 +116,21 @@
     <string name="default_speed">سرعت پیش‌فرض پخش</string>
     <string name="sponsorblock_categories">دسته‌های اسپانسر‌بلاک</string>
     <string name="diagnostics_section">استخراج‌کننده و درباره برنامه</string>
-    <string name="extractor_version_label">NewPipeExtractor v0.25.2</string>
+    <string name="extractor_version_label">NewPipeExtractor v0.27.1</string>
     <string name="extractor_update_desc">یوتیوب مرتب تغییر می‌کند. در صورت خطا، حافظه پنهان را پاک کنید یا نسخه جدید استخراج‌کننده را بررسی کنید.</string>
     <string name="clear_stream_cache">پاک کردن کش آدرس‌های پخش</string>
     <string name="cache_cleared">حافظه پنهان پاک شد</string>
     <string name="open_source_licenses">مجوزهای متن‌باز</string>
+
+    <!-- Accessibility & Download Quality -->
+    <string name="accessibility_section">دسترسی‌پذیری و کنترل‌ها</string>
+    <string name="auto_rotate_fullscreen_title">چرخش خودکار در حالت تمام‌صفحه</string>
+    <string name="auto_rotate_fullscreen_desc">چرخاندن صفحه به حالت افقی هنگام ورود به تمام‌صفحه</string>
+    <string name="double_tap_seek_title">مدت جابه‌جایی با دو ضربه</string>
+    <string name="keep_screen_on_title">روشن ماندن صفحه هنگام پخش</string>
+    <string name="keep_screen_on_desc">جلوگیری از خاموش شدن صفحه در حین تماشای ویدیو</string>
+    <string name="choose_download_quality">انتخاب کیفیت دانلود</string>
+    <string name="loading_more">در حال بارگذاری ویدیوهای بیشتر…</string>
+    <string name="seek_seconds_forward">+%1$d ثانیه</string>
+    <string name="seek_seconds_backward">-%1$d ثانیه</string>
 </resources>

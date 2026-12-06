@@ -1,5 +1,7 @@
 # RedTube (ردتیوب)
 
+[نسخه فارسی (Farsi README)](README.fa.md)
+
 A clean, privacy-focused, Material 3 YouTube client for Android built with Jetpack Compose, Media3 (ExoPlayer), and NewPipeExtractor — featuring full English and Persian (Farsi) RTL localization.
 
 ## Features
@@ -11,7 +13,7 @@ A clean, privacy-focused, Material 3 YouTube client for Android built with Jetpa
   - Optional Google sign-in via an isolated, zero-JS-bridge WebView with Android Keystore AES-256-GCM encrypted session storage and one-tap Sign-out & Wipe.
 - **Ad-Free Playback & Controls**:
   - Media3 (ExoPlayer) adaptive/merged video + audio streaming, quality selector (up to 4K + Audio Only), playback speed (0.25x–3.0x), and original-audio track lock to prevent YouTube auto-dubbing.
-  - Persistent collapsible mini-player, full-screen player, double-tap seek (-10s/+10s), vertical swipe gestures for brightness & volume.
+  - Persistent collapsible mini-player, full-screen player with configurable auto-rotate, customizable double-tap seek (5s–30s), vertical swipe gestures for brightness & volume, and keep-screen-on option.
   - Background playback via `MediaSessionService` and Picture-in-Picture (PiP).
 - **Community Privacy Integrations**:
   - **SponsorBlock**: Privacy-preserving SHA-256 4-char hash-prefix lookup with automatic segment skipping, configurable categories, and instant Undo.
@@ -20,7 +22,7 @@ A clean, privacy-focused, Material 3 YouTube client for Android built with Jetpa
   - **Shorts** vertical pager (hideable in Settings).
   - **Music Mode** toggle for audio-first playback and music search/trending (hideable in Settings).
   - **Incognito Mode** pauses watch history and bypasses signed-in account feeds.
-  - **Offline Downloads** via WorkManager with foreground progress notification (MP4 video or M4A audio-only) saved to app-private external media directories (no broad storage permission required).
+  - **Offline Downloads** via WorkManager with quality picker (MP4 video qualities or M4A audio-only) and foreground progress notification saved to app-private external media directories.
 
 ## Privacy & Network Endpoints
 
@@ -60,7 +62,7 @@ To sign a release build, either copy `signing.properties.example` to `signing.pr
 
 | Library | Version | License |
 |---|---|---|
-| NewPipeExtractor | `v0.25.2` | GPL-3.0 |
+| NewPipeExtractor | `v0.27.1` | GPL-3.0 |
 | Jetpack Compose BOM | `2025.02.00` | Apache-2.0 |
 | AndroidX Media3 (ExoPlayer / Session / UI) | `1.5.1` | Apache-2.0 |
 | AndroidX Room | `2.6.1` | Apache-2.0 |

@@ -116,9 +116,21 @@
     <string name="default_speed">Default playback speed</string>
     <string name="sponsorblock_categories">SponsorBlock categories</string>
     <string name="diagnostics_section">Extractor &amp; About</string>
-    <string name="extractor_version_label">NewPipeExtractor v0.25.2</string>
+    <string name="extractor_version_label">NewPipeExtractor v0.27.1</string>
     <string name="extractor_update_desc">YouTube changes frequently. Clear cache or check upstream extractor updates if playback breaks.</string>
     <string name="clear_stream_cache">Clear stream URL cache</string>
     <string name="cache_cleared">Stream cache cleared</string>
     <string name="open_source_licenses">Open-source licenses</string>
+
+    <!-- Accessibility & Download Quality -->
+    <string name="accessibility_section">Accessibility &amp; Controls</string>
+    <string name="auto_rotate_fullscreen_title">Auto-rotate in fullscreen</string>
+    <string name="auto_rotate_fullscreen_desc">Rotate screen to landscape when entering fullscreen</string>
+    <string name="double_tap_seek_title">Double-tap seek duration</string>
+    <string name="keep_screen_on_title">Keep screen on while watching</string>
+    <string name="keep_screen_on_desc">Prevent screen timeout during video playback</string>
+    <string name="choose_download_quality">Choose download quality</string>
+    <string name="loading_more">Loading more videos…</string>
+    <string name="seek_seconds_forward">+%1$ds</string>
+    <string name="seek_seconds_backward">-%1$ds</string>
 </resources>

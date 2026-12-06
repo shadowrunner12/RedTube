@@ -32,6 +32,7 @@ class DownloadWorker(
         const val KEY_THUMB = "thumb"
         const val KEY_DURATION = "duration"
         const val KEY_AUDIO_ONLY = "audio_only"
+        const val KEY_PREFERRED_HEIGHT = "preferred_height"
         private const val CHANNEL_ID = "sadaftube_downloads"
     }
 
@@ -42,6 +43,7 @@ class DownloadWorker(
         val thumb = inputData.getString(KEY_THUMB).orEmpty()
         val duration = inputData.getLong(KEY_DURATION, -1L)
         val audioOnly = inputData.getBoolean(KEY_AUDIO_ONLY, false)
+        val preferredHeight = inputData.getInt(KEY_PREFERRED_HEIGHT, 0)
 
         val app = applicationContext as SadafTubeApp
         val repo = app.container.libraryRepository
@@ -73,6 +75,12 @@ class DownloadWorker(
 
         val stream = if (audioOnly) {
             details.bestAudioStream(preferOriginal = true)
+        } else if (preferredHeight > 0) {
+            details.muxedStreams
+                .sortedByDescending { it.height }
+                .firstOrNull { it.height <= preferredHeight }
+                ?: details.muxedStreams.maxByOrNull { it.height }
+                ?: details.bestAudioStream(preferOriginal = true)
         } else {
             details.muxedStreams.maxByOrNull { it.height } ?: details.bestAudioStream(preferOriginal = true)
         }

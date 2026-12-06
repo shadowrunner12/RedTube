@@ -107,6 +107,9 @@ data class AppSettings(
     val originalAudioLock: Boolean = true,
     val defaultQualityHeight: Int = 720,
     val defaultPlaybackSpeed: Float = 1.0f,
+    val autoRotateFullscreen: Boolean = true,
+    val doubleTapSeekSeconds: Int = 10,
+    val keepScreenOn: Boolean = true,
     val incognitoMode: Boolean = false,
     val musicModeActive: Boolean = false
 )

@@ -13,14 +13,15 @@ class OfflineDownloadManager(
     private val context: Context,
     private val libraryRepository: LibraryRepository
 ) {
-    fun enqueueDownload(video: VideoItem, audioOnly: Boolean) {
+    fun enqueueDownload(video: VideoItem, audioOnly: Boolean, preferredHeight: Int = 0) {
         val data = workDataOf(
             DownloadWorker.KEY_VIDEO_ID to video.id,
             DownloadWorker.KEY_TITLE to video.title,
             DownloadWorker.KEY_CHANNEL to video.channelName,
             DownloadWorker.KEY_THUMB to video.thumbnailUrl,
             DownloadWorker.KEY_DURATION to video.durationSeconds,
-            DownloadWorker.KEY_AUDIO_ONLY to audioOnly
+            DownloadWorker.KEY_AUDIO_ONLY to audioOnly,
+            DownloadWorker.KEY_PREFERRED_HEIGHT to preferredHeight
         )
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
             .setInputData(data)

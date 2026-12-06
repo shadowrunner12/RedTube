@@ -155,16 +155,17 @@ fun FullPlayerOverlay(
                     Modifier.fillMaxWidth().aspectRatio(16f / 9f)
                 })
                     .background(Color.Black)
-                    .pointerInput(video.id) {
+                    .pointerInput(video.id, settings.doubleTapSeekSeconds) {
                         detectTapGestures(
                             onDoubleTap = { offset ->
+                                val seekSec = settings.doubleTapSeekSeconds
                                 val isRightHalf = offset.x >= size.width / 2f
                                 if (isRightHalf) {
-                                    onSeekBy(10_000L)
-                                    showTransientGesture(context.getString(R.string.seek_forward))
+                                    onSeekBy(seekSec * 1000L)
+                                    showTransientGesture(context.getString(R.string.seek_seconds_forward, seekSec))
                                 } else {
-                                    onSeekBy(-10_000L)
-                                    showTransientGesture(context.getString(R.string.seek_backward))
+                                    onSeekBy(-seekSec * 1000L)
+                                    showTransientGesture(context.getString(R.string.seek_seconds_backward, seekSec))
                                 }
                             }
                         )
@@ -244,6 +245,7 @@ fun FullPlayerOverlay(
                             PlayerView(ctx).apply {
                                 player = exoPlayer
                                 useController = true
+                                keepScreenOn = settings.keepScreenOn
                                 setShowNextButton(false)
                                 setShowPreviousButton(false)
                             }
@@ -252,6 +254,7 @@ fun FullPlayerOverlay(
                             if (view.player !== exoPlayer) {
                                 view.player = exoPlayer
                             }
+                            view.keepScreenOn = settings.keepScreenOn
                         },
                         modifier = Modifier.fillMaxSize()
                     )

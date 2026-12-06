@@ -10,7 +10,8 @@ import java.io.IOException
 
 /**
  * Clean OkHttp-backed Downloader for NewPipeExtractor.
- * Never sends telemetry or third-party tracking headers.
+ * Sends SOCS=CAI consent cookie for YouTube hosts so EU/regional consent walls
+ * do not break extraction, while sending zero telemetry or tracking headers.
  */
 class OkHttpDownloader(
     private val client: OkHttpClient
@@ -18,7 +19,8 @@ class OkHttpDownloader(
 
     companion object {
         const val USER_AGENT =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
+        private const val YOUTUBE_CONSENT_COOKIE = "SOCS=CAI"
     }
 
     @Throws(IOException::class, ReCaptchaException::class)
@@ -33,9 +35,13 @@ class OkHttpDownloader(
         val requestBuilder = okhttp3.Request.Builder()
             .method(httpMethod, requestBody)
             .url(url)
-            .addHeader("User-Agent", USER_AGENT)
+            .header("User-Agent", USER_AGENT)
 
+        var hasCookie = false
+        var hasAcceptLanguage = false
         for ((headerName, headerValueList) in headers) {
+            if (headerName.equals("Cookie", ignoreCase = true)) hasCookie = true
+            if (headerName.equals("Accept-Language", ignoreCase = true)) hasAcceptLanguage = true
             if (headerValueList.size > 1) {
                 requestBuilder.removeHeader(headerName)
                 for (headerValue in headerValueList) {
@@ -44,6 +50,13 @@ class OkHttpDownloader(
             } else if (headerValueList.size == 1) {
                 requestBuilder.header(headerName, headerValueList[0])
             }
+        }
+
+        if (!hasAcceptLanguage) {
+            requestBuilder.header("Accept-Language", "en-US,en;q=0.9")
+        }
+        if (!hasCookie && (url.contains("youtube.com") || url.contains("youtu.be"))) {
+            requestBuilder.header("Cookie", YOUTUBE_CONSENT_COOKIE)
         }
 
         client.newCall(requestBuilder.build()).execute().use { response ->

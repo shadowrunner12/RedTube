@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.Page
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.channel.ChannelInfo
 import org.schabi.newpipe.extractor.channel.ChannelInfoItem
@@ -33,6 +34,14 @@ data class ChannelDetails(
     val videos: List<VideoItem>
 )
 
+data class FeedPage(
+    val videos: List<VideoItem>,
+    val nextPage: Page? = null,
+    val sourceQuery: String? = null,
+    val musicOnly: Boolean = false,
+    val fallbackIndex: Int = 0
+)
+
 class YouTubeExtractorService(
     okHttpClient: OkHttpClient
 ) {
@@ -40,6 +49,24 @@ class YouTubeExtractorService(
         private val initialized = AtomicBoolean(false)
         private const val CACHE_MAX_ENTRIES = 32
         private const val CACHE_TTL_MS = 20 * 60 * 1000L // 20 minutes
+
+        private val VIDEO_DISCOVERY_QUERIES = listOf(
+            "trending videos",
+            "science technology documentary",
+            "gaming highlights",
+            "world news today",
+            "cinema trailers 4k",
+            "programming engineering"
+        )
+
+        private val MUSIC_DISCOVERY_QUERIES = listOf(
+            "top hits music 2026",
+            "official music video",
+            "chill lofi beats",
+            "persian music",
+            "live acoustic session",
+            "electronic dance music"
+        )
     }
 
     private val streamCache: MutableMap<String, VideoStreamDetails> =
@@ -58,22 +85,150 @@ class YouTubeExtractorService(
         }
     }
 
-    suspend fun getTrending(musicOnly: Boolean = false): Result<List<VideoItem>> = withContext(Dispatchers.IO) {
+    /**
+     * Loads Home or Music feed with reliable fallback and refresh rotation.
+     * - When [musicOnly] is true, tries the music kiosk first and seamlessly falls back
+     *   to YouTube Music search so the Music feed is never empty.
+     * - When [refreshCount] > 0, rotates to fresh discovery queries so pull-to-refresh
+     *   visibly delivers new videos.
+     */
+    suspend fun getHomeFeedPage(
+        musicOnly: Boolean = false,
+        refreshCount: Int = 0
+    ): Result<FeedPage> = withContext(Dispatchers.IO) {
         runCatching {
             val yt = ServiceList.YouTube
-            val kioskList = yt.kioskList
-            val extractor = if (musicOnly) {
-                runCatching { kioskList.getExtractorById("trending_music", null) }
-                    .getOrElse { kioskList.defaultKioskExtractor }
-            } else {
-                kioskList.defaultKioskExtractor
+            if (refreshCount == 0 && !musicOnly) {
+                val kioskResult = runCatching {
+                    val extractor = yt.kioskList.defaultKioskExtractor
+                    extractor.fetchPage()
+                    val page = extractor.initialPage
+                    val videos = page.items
+                        .filterIsInstance<StreamInfoItem>()
+                        .mapNotNull { it.toVideoItem() }
+                    if (videos.isNotEmpty()) {
+                        FeedPage(
+                            videos = videos,
+                            nextPage = page.nextPage,
+                            sourceQuery = null,
+                            musicOnly = false,
+                            fallbackIndex = 0
+                        )
+                    } else null
+                }.getOrNull()
+                if (kioskResult != null) return@runCatching kioskResult
             }
-            extractor.fetchPage()
-            extractor.initialPage.items
-                .filterIsInstance<StreamInfoItem>()
-                .mapNotNull { it.toVideoItem() }
+
+            if (refreshCount == 0 && musicOnly) {
+                val musicKiosk = runCatching {
+                    val kioskId = yt.kioskList.availableKiosks.firstOrNull {
+                        it.contains("music", ignoreCase = true)
+                    } ?: "trending_music"
+                    val extractor = yt.kioskList.getExtractorById(kioskId, null)
+                    extractor.fetchPage()
+                    val page = extractor.initialPage
+                    val videos = page.items
+                        .filterIsInstance<StreamInfoItem>()
+                        .mapNotNull { it.toVideoItem() }
+                    if (videos.isNotEmpty()) {
+                        FeedPage(
+                            videos = videos,
+                            nextPage = page.nextPage,
+                            sourceQuery = null,
+                            musicOnly = true,
+                            fallbackIndex = 0
+                        )
+                    } else null
+                }.getOrNull()
+                if (musicKiosk != null) return@runCatching musicKiosk
+            }
+
+            val queries = if (musicOnly) MUSIC_DISCOVERY_QUERIES else VIDEO_DISCOVERY_QUERIES
+            val idx = refreshCount % queries.size
+            fetchSearchPage(queries[idx], musicOnly = musicOnly, fallbackIndex = idx)
         }
     }
+
+    /**
+     * Loads the next page for infinite scrolling on Home / Music feed.
+     */
+    suspend fun loadMoreHomeFeed(current: FeedPage): Result<FeedPage> = withContext(Dispatchers.IO) {
+        runCatching {
+            val yt = ServiceList.YouTube
+            if (current.nextPage != null && current.sourceQuery != null) {
+                val filters = if (current.musicOnly) {
+                    listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS)
+                } else {
+                    emptyList()
+                }
+                val extractor = yt.getSearchExtractor(current.sourceQuery, filters, "")
+                val next = extractor.getPage(current.nextPage)
+                val videos = next.items
+                    .filterIsInstance<StreamInfoItem>()
+                    .mapNotNull { it.toVideoItem() }
+                if (videos.isNotEmpty()) {
+                    return@runCatching FeedPage(
+                        videos = videos,
+                        nextPage = next.nextPage,
+                        sourceQuery = current.sourceQuery,
+                        musicOnly = current.musicOnly,
+                        fallbackIndex = current.fallbackIndex
+                    )
+                }
+            }
+
+            // Kiosk ended or had only 1 page -> seamlessly continue with next discovery query
+            val queries = if (current.musicOnly) MUSIC_DISCOVERY_QUERIES else VIDEO_DISCOVERY_QUERIES
+            val nextIdx = (current.fallbackIndex + 1) % queries.size
+            fetchSearchPage(queries[nextIdx], musicOnly = current.musicOnly, fallbackIndex = nextIdx)
+        }
+    }
+
+    private fun fetchSearchPage(query: String, musicOnly: Boolean, fallbackIndex: Int): FeedPage {
+        val yt = ServiceList.YouTube
+        val filters = if (musicOnly) {
+            listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS)
+        } else {
+            emptyList()
+        }
+        val primary = runCatching {
+            val extractor = yt.getSearchExtractor(query, filters, "")
+            extractor.fetchPage()
+            val page = extractor.initialPage
+            val videos = page.items
+                .filterIsInstance<StreamInfoItem>()
+                .mapNotNull { it.toVideoItem() }
+            if (videos.isNotEmpty()) {
+                FeedPage(
+                    videos = videos,
+                    nextPage = page.nextPage,
+                    sourceQuery = query,
+                    musicOnly = musicOnly,
+                    fallbackIndex = fallbackIndex
+                )
+            } else null
+        }.getOrNull()
+
+        if (primary != null) return primary
+
+        // If YouTube Music filter returned empty, fall back to standard YouTube music search
+        val fallbackExtractor = yt.getSearchExtractor(query, emptyList(), "")
+        fallbackExtractor.fetchPage()
+        val page = fallbackExtractor.initialPage
+        val videos = page.items
+            .filterIsInstance<StreamInfoItem>()
+            .mapNotNull { it.toVideoItem() }
+        return FeedPage(
+            videos = videos,
+            nextPage = page.nextPage,
+            sourceQuery = query,
+            musicOnly = false,
+            fallbackIndex = fallbackIndex
+        )
+    }
+
+    suspend fun getTrending(musicOnly: Boolean = false): Result<List<VideoItem>> =
+        getHomeFeedPage(musicOnly = musicOnly, refreshCount = 0).map { it.videos }
 
     suspend fun search(query: String, musicOnly: Boolean = false): Result<SearchResponse> = withContext(Dispatchers.IO) {
         runCatching {
@@ -88,7 +243,17 @@ class YouTubeExtractorService(
             val items = extractor.initialPage.items
             val videos = items.filterIsInstance<StreamInfoItem>().mapNotNull { it.toVideoItem() }
             val channels = items.filterIsInstance<ChannelInfoItem>().map { it.toChannelItem() }
-            SearchResponse(videos = videos, channels = channels)
+            if (videos.isEmpty() && musicOnly) {
+                val fallback = yt.getSearchExtractor("$query music", emptyList(), "")
+                fallback.fetchPage()
+                val fbItems = fallback.initialPage.items
+                SearchResponse(
+                    videos = fbItems.filterIsInstance<StreamInfoItem>().mapNotNull { it.toVideoItem() },
+                    channels = fbItems.filterIsInstance<ChannelInfoItem>().map { it.toChannelItem() }
+                )
+            } else {
+                SearchResponse(videos = videos, channels = channels)
+            }
         }
     }
 

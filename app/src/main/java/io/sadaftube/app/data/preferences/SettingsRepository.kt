@@ -31,6 +31,9 @@ class SettingsRepository(private val context: Context) {
         val ORIGINAL_AUDIO_LOCK = booleanPreferencesKey("original_audio_lock")
         val DEFAULT_QUALITY_HEIGHT = intPreferencesKey("default_quality_height")
         val DEFAULT_PLAYBACK_SPEED = floatPreferencesKey("default_playback_speed")
+        val AUTO_ROTATE_FULLSCREEN = booleanPreferencesKey("auto_rotate_fullscreen")
+        val DOUBLE_TAP_SEEK_SECONDS = intPreferencesKey("double_tap_seek_seconds")
+        val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val INCOGNITO_MODE = booleanPreferencesKey("incognito_mode")
         val MUSIC_MODE_ACTIVE = booleanPreferencesKey("music_mode_active")
     }
@@ -51,6 +54,9 @@ class SettingsRepository(private val context: Context) {
             originalAudioLock = prefs[Keys.ORIGINAL_AUDIO_LOCK] ?: true,
             defaultQualityHeight = prefs[Keys.DEFAULT_QUALITY_HEIGHT] ?: 720,
             defaultPlaybackSpeed = prefs[Keys.DEFAULT_PLAYBACK_SPEED] ?: 1.0f,
+            autoRotateFullscreen = prefs[Keys.AUTO_ROTATE_FULLSCREEN] ?: true,
+            doubleTapSeekSeconds = prefs[Keys.DOUBLE_TAP_SEEK_SECONDS] ?: 10,
+            keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true,
             incognitoMode = prefs[Keys.INCOGNITO_MODE] ?: false,
             musicModeActive = prefs[Keys.MUSIC_MODE_ACTIVE] ?: false
         )
@@ -101,6 +107,18 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setDefaultPlaybackSpeed(speed: Float) {
         context.settingsDataStore.edit { it[Keys.DEFAULT_PLAYBACK_SPEED] = speed }
+    }
+
+    suspend fun setAutoRotateFullscreen(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.AUTO_ROTATE_FULLSCREEN] = enabled }
+    }
+
+    suspend fun setDoubleTapSeekSeconds(seconds: Int) {
+        context.settingsDataStore.edit { it[Keys.DOUBLE_TAP_SEEK_SECONDS] = seconds }
+    }
+
+    suspend fun setKeepScreenOn(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.KEEP_SCREEN_ON] = enabled }
     }
 
     suspend fun setIncognitoMode(enabled: Boolean) {

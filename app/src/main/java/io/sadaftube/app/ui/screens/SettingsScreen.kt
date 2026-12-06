@@ -59,6 +59,9 @@ fun SettingsScreen(
     onOriginalAudioLockChange: (Boolean) -> Unit = {},
     onDefaultQualityChange: (Int) -> Unit = {},
     onDefaultSpeedChange: (Float) -> Unit = {},
+    onAutoRotateFullscreenChange: (Boolean) -> Unit = {},
+    onDoubleTapSeekChange: (Int) -> Unit = {},
+    onKeepScreenOnChange: (Boolean) -> Unit = {},
     onClearStreamCache: () -> Unit = {},
     isSignedIn: Boolean = false,
     onSignInClick: () -> Unit = {},
@@ -248,6 +251,47 @@ fun SettingsScreen(
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
+            SectionHeader(stringResource(R.string.accessibility_section))
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.auto_rotate_fullscreen_title)) },
+                supportingContent = { Text(stringResource(R.string.auto_rotate_fullscreen_desc)) },
+                trailingContent = {
+                    Switch(
+                        checked = settings.autoRotateFullscreen,
+                        onCheckedChange = onAutoRotateFullscreenChange
+                    )
+                }
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.keep_screen_on_title)) },
+                supportingContent = { Text(stringResource(R.string.keep_screen_on_desc)) },
+                trailingContent = {
+                    Switch(
+                        checked = settings.keepScreenOn,
+                        onCheckedChange = onKeepScreenOnChange
+                    )
+                }
+            )
+            Text(
+                text = stringResource(R.string.double_tap_seek_title),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                listOf(5, 10, 15, 30).forEach { sec ->
+                    FilterChip(
+                        selected = settings.doubleTapSeekSeconds == sec,
+                        onClick = { onDoubleTapSeekChange(sec) },
+                        label = { Text(BidiUtils.ltr("${sec}s")) }
+                    )
+                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
             SectionHeader(stringResource(R.string.diagnostics_section))
             ListItem(
                 headlineContent = { Text(stringResource(R.string.extractor_version_label)) },
@@ -286,7 +330,7 @@ fun SettingsScreen(
                 Text(
                     text = """
                         • RedTube — GPL-3.0
-                        • NewPipeExtractor (v0.25.2) — GPL-3.0
+                        • NewPipeExtractor (v0.27.1) — GPL-3.0
                         • AndroidX Compose, Media3, Room, DataStore, WorkManager, Navigation — Apache-2.0
                         • OkHttp (4.12.0) — Apache-2.0
                         • Coil 3 (3.1.0) — Apache-2.0
