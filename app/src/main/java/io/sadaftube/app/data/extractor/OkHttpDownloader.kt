@@ -13,10 +13,13 @@ import java.io.IOException
 
 /**
  * Clean OkHttp-backed Downloader for NewPipeExtractor.
- * - In Guest or Incognito mode: sends only SOCS=CAI consent cookie on YouTube hosts.
- * - When signed in (and not in Incognito): attaches the user's encrypted Google session
- *   cookies and SAPISIDHASH authorization strictly to YouTube hosts so video extraction
- *   succeeds even on VPN/flagged IPs. Cookies are never sent to third-party hosts.
+ * - Preserves NewPipeExtractor's native client headers (e.g. ANDROID / IOS / VISIONOS on
+ *   youtubei.googleapis.com) untouched so YouTube never rejects them with "VISIONOS player is not valid".
+ * - On YouTube Web hosts (www.youtube.com, m.youtube.com, music.youtube.com):
+ *   - When signed in (and not in Incognito): attaches the user's encrypted Google session
+ *     cookies and SAPISIDHASH authorization for WEB client requests.
+ *   - Otherwise: sends only SOCS=CAI consent cookie.
+ * - Never sends Google cookies to any non-YouTube host.
  */
 class OkHttpDownloader(
     private val client: OkHttpClient,
@@ -29,13 +32,14 @@ class OkHttpDownloader(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
         private const val YOUTUBE_CONSENT_COOKIE = "SOCS=CAI"
         private const val YOUTUBE_ORIGIN = "https://www.youtube.com"
+        private val WEB_CLIENT_NAMES = setOf("1", "2", "67")
 
-        internal fun isYouTubeHost(url: String): Boolean {
+        internal fun isYouTubeWebHost(url: String): Boolean {
             val host = url.toHttpUrlOrNull()?.host?.lowercase() ?: return false
             return host == "youtube.com" ||
-                host.endsWith(".youtube.com") ||
-                host == "youtu.be" ||
-                host == "youtubei.googleapis.com"
+                host == "www.youtube.com" ||
+                host == "m.youtube.com" ||
+                host == "music.youtube.com"
         }
     }
 
@@ -55,9 +59,13 @@ class OkHttpDownloader(
 
         var hasCookie = false
         var hasAcceptLanguage = false
+        var ytClientName: String? = null
         for ((headerName, headerValueList) in headers) {
             if (headerName.equals("Cookie", ignoreCase = true)) hasCookie = true
             if (headerName.equals("Accept-Language", ignoreCase = true)) hasAcceptLanguage = true
+            if (headerName.equals("X-YouTube-Client-Name", ignoreCase = true)) {
+                ytClientName = headerValueList.firstOrNull()
+            }
             if (headerValueList.size > 1) {
                 requestBuilder.removeHeader(headerName)
                 for (headerValue in headerValueList) {
@@ -72,7 +80,8 @@ class OkHttpDownloader(
             requestBuilder.header("Accept-Language", "en-US,en;q=0.9")
         }
 
-        if (isYouTubeHost(url)) {
+        val isWebClientRequest = ytClientName == null || ytClientName in WEB_CLIENT_NAMES
+        if (isYouTubeWebHost(url) && isWebClientRequest) {
             val activeSession = if (isIncognitoProvider()) null else sessionProvider()
             if (activeSession != null && activeSession.cookieHeader.isNotBlank()) {
                 val cookie = if (activeSession.cookieHeader.contains("SOCS=")) {

@@ -1,5 +1,7 @@
 package io.sadaftube.app.ui.screens
 
+import android.net.Uri
+import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +26,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,43 +39,100 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import io.sadaftube.app.R
+import io.sadaftube.app.data.extractor.OkHttpDownloader
 import io.sadaftube.app.data.extractor.YouTubeExtractorService
 import io.sadaftube.app.domain.model.VideoItem
 import io.sadaftube.app.ui.components.ExtractorErrorState
 import io.sadaftube.app.ui.theme.BidiUtils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 
+/**
+ * Full-screen vertical Shorts feed with true inline auto-playing & looping ExoPlayer
+ * inside the active pager page, just like YouTube Shorts.
+ */
+@OptIn(UnstableApi::class)
 @Composable
 fun ShortsScreen(
     extractorService: YouTubeExtractorService,
-    onPlayShort: (VideoItem) -> Unit,
+    okHttpClient: OkHttpClient,
+    onOpenFullPlayer: (VideoItem) -> Unit,
     onChannelClick: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    onSignIn: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     var shorts by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isLoadingFeed by remember { mutableStateOf(true) }
+    var feedError by remember { mutableStateOf<String?>(null) }
+    var activeShortError by remember { mutableStateOf<String?>(null) }
+    var isBufferingShort by remember { mutableStateOf(false) }
+    var isPaused by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    val dataSourceFactory = remember(okHttpClient) {
+        OkHttpDataSource.Factory(okHttpClient).setUserAgent(OkHttpDownloader.USER_AGENT)
+    }
+
+    val shortsPlayer = remember {
+        ExoPlayer.Builder(context.applicationContext)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .build()
+            .apply {
+                repeatMode = Player.REPEAT_MODE_ONE
+            }
+    }
+
+    DisposableEffect(shortsPlayer) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                isPaused = !isPlaying
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBufferingShort = playbackState == Player.STATE_BUFFERING
+            }
+        }
+        shortsPlayer.addListener(listener)
+        onDispose {
+            shortsPlayer.removeListener(listener)
+            shortsPlayer.stop()
+            shortsPlayer.release()
+        }
+    }
 
     fun loadShorts() {
         scope.launch {
-            isLoading = true
-            errorMessage = null
+            isLoadingFeed = true
+            feedError = null
             extractorService.search("#shorts", musicOnly = false)
                 .onSuccess { res ->
                     val filtered = res.videos.filter { it.isShort || it.durationSeconds in 1..90 }
                     shorts = if (filtered.isNotEmpty()) filtered else res.videos
                 }
                 .onFailure { err ->
-                    errorMessage = err.localizedMessage ?: "Failed to load Shorts"
+                    feedError = err.localizedMessage ?: "Failed to load Shorts"
                 }
-            isLoading = false
+            isLoadingFeed = false
         }
     }
 
@@ -86,64 +146,172 @@ fun ShortsScreen(
             .background(Color.Black)
     ) {
         when {
-            isLoading -> {
+            isLoadingFeed -> {
                 CircularProgressIndicator(color = Color.White, modifier = Modifier.align(Alignment.Center))
             }
-            errorMessage != null && shorts.isEmpty() -> {
+            feedError != null && shorts.isEmpty() -> {
                 ExtractorErrorState(
-                    errorDetail = errorMessage,
+                    errorDetail = feedError,
                     onRetry = { loadShorts() },
                     onOpenSettings = onOpenSettings,
+                    onSignIn = onSignIn,
                     modifier = Modifier.align(Alignment.Center)
                 )
             }
             else -> {
                 val pagerState = rememberPagerState(pageCount = { shorts.size })
+
+                // Automatically extract and play whichever Short is currently visible
+                LaunchedEffect(pagerState.currentPage, shorts) {
+                    val current = shorts.getOrNull(pagerState.currentPage) ?: return@LaunchedEffect
+                    activeShortError = null
+                    isBufferingShort = true
+                    isPaused = false
+                    shortsPlayer.stop()
+                    shortsPlayer.clearMediaItems()
+
+                    // Prefetch next Short in background
+                    shorts.getOrNull(pagerState.currentPage + 1)?.let { next ->
+                        launch(Dispatchers.IO) { extractorService.prefetchVideo(next.id) }
+                    }
+
+                    extractorService.getVideoDetails(current.id)
+                        .onSuccess { details ->
+                            val muxed = details.muxedStreams.maxByOrNull { it.height }
+                            val progressiveFactory = ProgressiveMediaSource.Factory(dataSourceFactory)
+                            val videoOnly = details.videoOnlyStreams
+                                .filter { it.height in 360..1080 }
+                                .maxByOrNull { it.height }
+                            val audio = details.bestAudioStream(preferOriginal = true)
+
+                            when {
+                                muxed != null -> {
+                                    val src = progressiveFactory.createMediaSource(MediaItem.fromUri(Uri.parse(muxed.url)))
+                                    shortsPlayer.setMediaSource(src)
+                                }
+                                videoOnly != null && audio != null -> {
+                                    val vSrc = progressiveFactory.createMediaSource(MediaItem.fromUri(Uri.parse(videoOnly.url)))
+                                    val aSrc = progressiveFactory.createMediaSource(MediaItem.fromUri(Uri.parse(audio.url)))
+                                    shortsPlayer.setMediaSource(MergingMediaSource(vSrc, aSrc))
+                                }
+                                !details.hlsUrl.isNullOrBlank() -> {
+                                    shortsPlayer.setMediaItem(MediaItem.fromUri(details.hlsUrl))
+                                }
+                                else -> {
+                                    activeShortError = "No playable stream found for Short"
+                                    isBufferingShort = false
+                                    return@onSuccess
+                                }
+                            }
+                            shortsPlayer.prepare()
+                            shortsPlayer.playWhenReady = true
+                        }
+                        .onFailure { err ->
+                            isBufferingShort = false
+                            activeShortError = err.localizedMessage ?: "Failed to play Short"
+                        }
+                }
+
                 VerticalPager(
                     state = pagerState,
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
                     val item = shorts[page]
+                    val isActivePage = page == pagerState.currentPage
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .clickable { onPlayShort(item) }
+                            .clickable {
+                                if (isActivePage) {
+                                    if (shortsPlayer.isPlaying) {
+                                        shortsPlayer.pause()
+                                    } else {
+                                        shortsPlayer.play()
+                                    }
+                                }
+                            }
                     ) {
+                        // Thumbnail backdrop while buffering or on adjacent pages
                         AsyncImage(
                             model = item.thumbnailUrl,
                             contentDescription = item.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
+
+                        if (isActivePage && activeShortError == null) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    PlayerView(ctx).apply {
+                                        player = shortsPlayer
+                                        useController = false
+                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                        keepScreenOn = true
+                                    }
+                                },
+                                update = { view ->
+                                    if (view.player !== shortsPlayer) {
+                                        view.player = shortsPlayer
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+
+                        // Subtle bottom gradient for text readability
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(
                                     Brush.verticalGradient(
                                         colors = listOf(
-                                            Color.Black.copy(alpha = 0.25f),
                                             Color.Transparent,
-                                            Color.Black.copy(alpha = 0.85f)
+                                            Color.Transparent,
+                                            Color.Black.copy(alpha = 0.78f)
                                         )
                                     )
                                 )
                         )
 
-                        // Center play button
-                        Box(
-                            modifier = Modifier
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.55f))
-                                .align(Alignment.Center),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = stringResource(R.string.play),
-                                tint = Color.White,
-                                modifier = Modifier.size(38.dp)
+                        if (isActivePage && activeShortError != null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.75f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ExtractorErrorState(
+                                    errorDetail = activeShortError,
+                                    onRetry = {
+                                        val idx = pagerState.currentPage
+                                        shorts = shorts.toList() // trigger reload
+                                        if (idx >= 0) loadShorts()
+                                    },
+                                    onOpenSettings = onOpenSettings,
+                                    onSignIn = onSignIn
+                                )
+                            }
+                        } else if (isActivePage && isBufferingShort) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                modifier = Modifier.align(Alignment.Center)
                             )
+                        } else if (isActivePage && isPaused) {
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.55f))
+                                    .align(Alignment.Center),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = stringResource(R.string.play),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(38.dp)
+                                )
+                            }
                         }
 
                         // Bottom info overlay
@@ -161,6 +329,7 @@ fun ShortsScreen(
                                     style = MaterialTheme.typography.labelLarge,
                                     color = Color.White,
                                     modifier = Modifier.clickable(enabled = item.channelId.isNotBlank()) {
+                                        shortsPlayer.pause()
                                         onChannelClick(item.channelId)
                                     }
                                 )
@@ -173,10 +342,13 @@ fun ShortsScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            IconButton(onClick = { onPlayShort(item) }) {
+                            IconButton(onClick = {
+                                shortsPlayer.pause()
+                                onOpenFullPlayer(item)
+                            }) {
                                 Icon(
                                     imageVector = Icons.Rounded.OpenInFull,
-                                    contentDescription = stringResource(R.string.play),
+                                    contentDescription = stringResource(R.string.fullscreen),
                                     tint = Color.White
                                 )
                             }

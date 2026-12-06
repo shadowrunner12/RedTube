@@ -19,18 +19,18 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.security.MessageDigest
 
 /**
- * Lightweight authenticated YouTube InnerTube client for signed-in Account Home,
+ * Authenticated YouTube InnerTube client for signed-in Account Home,
  * Account Subscriptions, and Account History feeds.
+ * Parses both legacy videoRenderer/gridVideoRenderer and modern 2025/2026 lockupViewModel items.
  */
 class InnerTubeAccountClient(
     private val okHttpClient: OkHttpClient,
     private val sessionStore: EncryptedSessionStore
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
-
     companion object {
         private const val ORIGIN = "https://www.youtube.com"
         private const val BROWSE_URL = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"
+        private const val WEB_CLIENT_VERSION = "2.20260401.01.00"
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
         fun extractSapisid(cookieHeader: String): String? {
@@ -69,6 +69,10 @@ class InnerTubeAccountClient(
                     if (gridVideoRenderer != null) {
                         parseVideoRenderer(gridVideoRenderer)?.let { out.putIfAbsent(it.id, it) }
                     }
+                    val lockup = element["lockupViewModel"] as? JsonObject
+                    if (lockup != null) {
+                        parseLockupViewModel(lockup)?.let { out.putIfAbsent(it.id, it) }
+                    }
                     for ((_, value) in element) {
                         traverseForVideos(value, out)
                     }
@@ -80,6 +84,64 @@ class InnerTubeAccountClient(
                 }
                 else -> Unit
             }
+        }
+
+        private fun parseLockupViewModel(obj: JsonObject): VideoItem? {
+            val contentType = obj["contentType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (contentType.isNotEmpty() && !contentType.contains("VIDEO", ignoreCase = true)) {
+                return null
+            }
+            val id = obj["contentId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.length == 11 } ?: return null
+            val meta = obj["metadata"]?.jsonObject?.get("lockupMetadataViewModel") as? JsonObject ?: return null
+            val title = meta["title"]?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() } ?: return null
+
+            val metadataRows = meta["metadata"]?.jsonObject
+                ?.get("contentMetadataViewModel")?.jsonObject
+                ?.get("metadataRows") as? JsonArray
+            val rowTexts = metadataRows?.flatMap { row ->
+                val parts = (row as? JsonObject)?.get("metadataParts") as? JsonArray ?: emptyList()
+                parts.mapNotNull { part ->
+                    (part as? JsonObject)?.get("text")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull
+                }
+            }.orEmpty()
+
+            val channelName = rowTexts.firstOrNull().orEmpty()
+            val published = rowTexts.lastOrNull()?.takeIf { it != channelName }.orEmpty()
+
+            val thumbSources = obj["contentImage"]?.jsonObject
+                ?.get("thumbnailViewModel")?.jsonObject
+                ?.get("image")?.jsonObject
+                ?.get("sources") as? JsonArray
+            val thumbUrl = thumbSources?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+                ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+
+            val avatarUrl = meta["image"]?.jsonObject
+                ?.get("decoratedAvatarViewModel")?.jsonObject
+                ?.get("avatar")?.jsonObject
+                ?.get("avatarViewModel")?.jsonObject
+                ?.get("image")?.jsonObject
+                ?.get("sources")?.jsonArray?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+
+            val channelId = meta["image"]?.jsonObject
+                ?.get("decoratedAvatarViewModel")?.jsonObject
+                ?.get("rendererContext")?.jsonObject
+                ?.get("commandContext")?.jsonObject
+                ?.get("onTap")?.jsonObject
+                ?.get("innertubeCommand")?.jsonObject
+                ?.get("browseEndpoint")?.jsonObject
+                ?.get("browseId")?.jsonPrimitive?.contentOrNull.orEmpty()
+
+            return VideoItem(
+                id = id,
+                title = title,
+                channelName = channelName,
+                channelId = channelId,
+                channelUrl = if (channelId.isNotBlank()) "https://www.youtube.com/channel/$channelId" else "",
+                channelAvatarUrl = avatarUrl,
+                thumbnailUrl = thumbUrl,
+                uploadDate = published
+            )
         }
 
         private fun parseVideoRenderer(obj: JsonObject): VideoItem? {
@@ -142,7 +204,7 @@ class InnerTubeAccountClient(
                   "context": {
                     "client": {
                       "clientName": "WEB",
-                      "clientVersion": "2.20250201.00.00",
+                      "clientVersion": "$WEB_CLIENT_VERSION",
                       "hl": "en",
                       "gl": "US"
                     }
@@ -161,6 +223,9 @@ class InnerTubeAccountClient(
                 .header("Cookie", currentSession.cookieHeader)
                 .header("Authorization", authHeader)
                 .header("X-Origin", ORIGIN)
+                .header("X-Goog-AuthUser", "0")
+                .header("X-Youtube-Client-Name", "1")
+                .header("X-Youtube-Client-Version", WEB_CLIENT_VERSION)
                 .build()
 
             okHttpClient.newCall(request).execute().use { resp ->

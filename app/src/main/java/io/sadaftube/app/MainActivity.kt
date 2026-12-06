@@ -353,11 +353,13 @@ private fun SadafTubeRoot(
                 composable(Routes.SHORTS) {
                     ShortsScreen(
                         extractorService = container.extractorService,
-                        onPlayShort = { video ->
+                        okHttpClient = container.okHttpClient,
+                        onOpenFullPlayer = { video ->
                             container.playerController.playVideo(video, audioOnly = false)
                         },
                         onChannelClick = { chId -> navController.navigate(Routes.channelRoute(chId)) },
-                        onOpenSettings = { navController.navigate(Routes.SETTINGS) }
+                        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                        onSignIn = { navController.navigate(Routes.SIGN_IN) }
                     )
                 }
                 composable(Routes.SUBSCRIPTIONS) {
