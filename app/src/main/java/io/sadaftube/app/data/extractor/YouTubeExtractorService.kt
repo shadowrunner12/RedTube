@@ -43,7 +43,9 @@ data class FeedPage(
 )
 
 class YouTubeExtractorService(
-    okHttpClient: OkHttpClient
+    okHttpClient: OkHttpClient,
+    sessionProvider: () -> io.sadaftube.app.data.auth.GoogleSession? = { null },
+    isIncognitoProvider: () -> Boolean = { false }
 ) {
     companion object {
         private val initialized = AtomicBoolean(false)
@@ -81,7 +83,11 @@ class YouTubeExtractorService(
             val locale = Locale.getDefault()
             val localization = Localization(locale.language.ifBlank { "en" }, locale.country.ifBlank { "US" })
             val country = ContentCountry(locale.country.ifBlank { "US" })
-            NewPipe.init(OkHttpDownloader(okHttpClient), localization, country)
+            NewPipe.init(
+                OkHttpDownloader(okHttpClient, sessionProvider, isIncognitoProvider),
+                localization,
+                country
+            )
         }
     }
 

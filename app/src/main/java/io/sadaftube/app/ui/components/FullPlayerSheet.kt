@@ -116,6 +116,7 @@ fun FullPlayerOverlay(
     onPlayRelated: (VideoItem) -> Unit,
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
+    onSignIn: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val video = state.currentVideo ?: return
@@ -356,6 +357,7 @@ fun FullPlayerOverlay(
                         errorDetail = state.errorMessage,
                         onRetry = onRetry,
                         onOpenSettings = onOpenSettings,
+                        onSignIn = onSignIn,
                         modifier = Modifier.weight(1f)
                     )
                 } else {

@@ -27,8 +27,12 @@ fun ExtractorErrorState(
     errorDetail: String?,
     onRetry: () -> Unit,
     onOpenSettings: (() -> Unit)? = null,
+    onSignIn: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val isLoginRequired = errorDetail?.contains("LOGIN_REQUIRED", ignoreCase = true) == true ||
+        errorDetail?.contains("sign in", ignoreCase = true) == true
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -62,12 +66,18 @@ fun ExtractorErrorState(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                 textAlign = TextAlign.Center,
-                maxLines = 3
+                maxLines = 4
             )
         }
         Spacer(modifier = Modifier.height(16.dp))
         Button(onClick = onRetry) {
             Text(stringResource(R.string.retry))
+        }
+        if (isLoginRequired && onSignIn != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(onClick = onSignIn) {
+                Text(stringResource(R.string.google_sign_in))
+            }
         }
         if (onOpenSettings != null) {
             Spacer(modifier = Modifier.height(8.dp))

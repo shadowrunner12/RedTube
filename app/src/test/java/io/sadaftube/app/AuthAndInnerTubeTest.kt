@@ -85,4 +85,13 @@ class AuthAndInnerTubeTest {
         assertEquals("UCuAXFkgsw1L7xaCfnd5JJOw", videos[0].channelId)
         assertEquals(213L, videos[0].durationSeconds)
     }
+
+    @Test
+    fun `isYouTubeHost only matches YouTube hosts and rejects third-party hosts`() {
+        assertTrue(io.sadaftube.app.data.extractor.OkHttpDownloader.isYouTubeHost("https://www.youtube.com/youtubei/v1/player"))
+        assertTrue(io.sadaftube.app.data.extractor.OkHttpDownloader.isYouTubeHost("https://m.youtube.com/watch?v=abc"))
+        assertTrue(io.sadaftube.app.data.extractor.OkHttpDownloader.isYouTubeHost("https://youtubei.googleapis.com/youtubei/v1/player"))
+        org.junit.Assert.assertFalse(io.sadaftube.app.data.extractor.OkHttpDownloader.isYouTubeHost("https://sponsor.ajay.app/api/skipSegments"))
+        org.junit.Assert.assertFalse(io.sadaftube.app.data.extractor.OkHttpDownloader.isYouTubeHost("https://evil-youtube.com/watch"))
+    }
 }

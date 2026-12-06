@@ -142,6 +142,7 @@ class MainActivity : AppCompatActivity() {
             val isInPip by inPipState
 
             LaunchedEffect(settings) {
+                appContainer.isIncognitoActive = settings.incognitoMode
                 appContainer.playerController.updateSettings(settings)
             }
 
@@ -444,6 +445,7 @@ private fun SadafTubeRoot(
                         onSignOutClick = {
                             scope.launch {
                                 container.sessionStore.signOutAndWipe()
+                                container.extractorService.clearCache()
                                 Toast.makeText(
                                     context,
                                     context.getString(R.string.signed_out_toast),
@@ -456,7 +458,10 @@ private fun SadafTubeRoot(
                 composable(Routes.SIGN_IN) {
                     GoogleSignInScreen(
                         sessionStore = container.sessionStore,
-                        onSignedIn = { navController.popBackStack() },
+                        onSignedIn = {
+                            container.extractorService.clearCache()
+                            navController.popBackStack()
+                        },
                         onBack = { navController.popBackStack() }
                     )
                 }
@@ -492,6 +497,10 @@ private fun SadafTubeRoot(
                 onOpenSettings = {
                     container.playerController.minimizePlayer()
                     navController.navigate(Routes.SETTINGS)
+                },
+                onSignIn = {
+                    container.playerController.minimizePlayer()
+                    navController.navigate(Routes.SIGN_IN)
                 }
             )
         }

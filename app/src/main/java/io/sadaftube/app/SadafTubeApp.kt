@@ -57,12 +57,19 @@ class AppContainer(application: Application) {
         OfflineDownloadManager(application, libraryRepository)
     }
 
+    @Volatile
+    var isIncognitoActive: Boolean = false
+
     val settingsRepository: SettingsRepository by lazy {
         SettingsRepository(application)
     }
 
     val extractorService: YouTubeExtractorService by lazy {
-        YouTubeExtractorService(okHttpClient)
+        YouTubeExtractorService(
+            okHttpClient = okHttpClient,
+            sessionProvider = { sessionStore.session.value },
+            isIncognitoProvider = { isIncognitoActive }
+        )
     }
 
     val rssFeedFetcher: RssFeedFetcher by lazy {
