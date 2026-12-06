@@ -41,6 +41,9 @@ fun SettingsScreen(
     onShowDislikesChange: (Boolean) -> Unit,
     onSponsorBlockChange: (Boolean) -> Unit = {},
     onOriginalAudioLockChange: (Boolean) -> Unit = {},
+    isSignedIn: Boolean = false,
+    onSignInClick: () -> Unit = {},
+    onSignOutClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Scaffold(
@@ -62,6 +65,23 @@ fun SettingsScreen(
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
         ) {
+            SectionHeader(stringResource(R.string.account_section))
+            if (isSignedIn) {
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.google_signed_in)) },
+                    supportingContent = { Text(stringResource(R.string.sign_out_wipe)) },
+                    modifier = Modifier.clickable(onClick = onSignOutClick)
+                )
+            } else {
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.guest_mode)) },
+                    supportingContent = { Text(stringResource(R.string.google_sign_in)) },
+                    modifier = Modifier.clickable(onClick = onSignInClick)
+                )
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
             SectionHeader(stringResource(R.string.theme_title))
             ThemeMode.entries.forEach { mode ->
                 val labelRes = when (mode) {

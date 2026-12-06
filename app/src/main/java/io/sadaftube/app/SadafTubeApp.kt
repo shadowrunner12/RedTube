@@ -7,6 +7,8 @@ import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import io.sadaftube.app.data.auth.EncryptedSessionStore
+import io.sadaftube.app.data.auth.InnerTubeAccountClient
 import io.sadaftube.app.data.download.OfflineDownloadManager
 import io.sadaftube.app.data.extractor.YouTubeExtractorService
 import io.sadaftube.app.data.local.SadafDatabase
@@ -28,6 +30,14 @@ class AppContainer(application: Application) {
             .readTimeout(25, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
             .build()
+    }
+
+    val sessionStore: EncryptedSessionStore by lazy {
+        EncryptedSessionStore(application)
+    }
+
+    val accountClient: InnerTubeAccountClient by lazy {
+        InnerTubeAccountClient(okHttpClient, sessionStore)
     }
 
     val database: SadafDatabase by lazy {

@@ -79,6 +79,7 @@ import io.sadaftube.app.ui.components.FullPlayerOverlay
 import io.sadaftube.app.ui.components.MiniPlayerBar
 import io.sadaftube.app.ui.screens.ChannelScreen
 import io.sadaftube.app.ui.screens.DownloadsTabContent
+import io.sadaftube.app.ui.screens.GoogleSignInScreen
 import io.sadaftube.app.ui.screens.HomeScreen
 import io.sadaftube.app.ui.screens.LibraryScreen
 import io.sadaftube.app.ui.screens.SearchScreen
@@ -95,6 +96,7 @@ private object Routes {
     const val LIBRARY = "library"
     const val SEARCH = "search"
     const val SETTINGS = "settings"
+    const val SIGN_IN = "sign_in"
     const val CHANNEL = "channel/{channelId}"
     fun channelRoute(channelId: String) = "channel/${Uri.encode(channelId)}"
 }
@@ -240,6 +242,8 @@ private fun SadafTubeRoot(
     val context = LocalContext.current
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    val session by container.sessionStore.session.collectAsState()
+    val isSignedIn = session != null && !settings.incognitoMode
 
     var downloadTarget by remember { mutableStateOf<VideoItem?>(null) }
 
@@ -324,7 +328,9 @@ private fun SadafTubeRoot(
                                 audioOnly = settings.musicModeActive
                             )
                         },
-                        onChannelClick = { chId -> navController.navigate(Routes.channelRoute(chId)) }
+                        onChannelClick = { chId -> navController.navigate(Routes.channelRoute(chId)) },
+                        accountFeedLoader = { container.accountClient.getHomeFeed() },
+                        isSignedIn = isSignedIn
                     )
                 }
                 composable(Routes.SHORTS) {
@@ -344,7 +350,9 @@ private fun SadafTubeRoot(
                         onChannelClick = { chId -> navController.navigate(Routes.channelRoute(chId)) },
                         onVideoClick = { video ->
                             container.playerController.playVideo(video, audioOnly = settings.musicModeActive)
-                        }
+                        },
+                        isSignedIn = isSignedIn,
+                        accountSubsLoader = { container.accountClient.getSubscriptionsFeed() }
                     )
                 }
                 composable(Routes.LIBRARY) {
@@ -361,7 +369,9 @@ private fun SadafTubeRoot(
                                     container.playerController.playLocalFile(video, path, audioOnly)
                                 }
                             )
-                        }
+                        },
+                        isSignedIn = isSignedIn,
+                        accountHistoryLoader = { container.accountClient.getHistoryFeed() }
                     )
                 }
                 composable(Routes.SEARCH) {
@@ -405,7 +415,26 @@ private fun SadafTubeRoot(
                         onShowMusicModeChange = { scope.launch { container.settingsRepository.setShowMusicMode(it) } },
                         onShowDislikesChange = { scope.launch { container.settingsRepository.setShowDislikes(it) } },
                         onSponsorBlockChange = { scope.launch { container.settingsRepository.setSponsorBlockEnabled(it) } },
-                        onOriginalAudioLockChange = { scope.launch { container.settingsRepository.setOriginalAudioLock(it) } }
+                        onOriginalAudioLockChange = { scope.launch { container.settingsRepository.setOriginalAudioLock(it) } },
+                        isSignedIn = session != null,
+                        onSignInClick = { navController.navigate(Routes.SIGN_IN) },
+                        onSignOutClick = {
+                            scope.launch {
+                                container.sessionStore.signOutAndWipe()
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.signed_out_toast),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    )
+                }
+                composable(Routes.SIGN_IN) {
+                    GoogleSignInScreen(
+                        sessionStore = container.sessionStore,
+                        onSignedIn = { navController.popBackStack() },
+                        onBack = { navController.popBackStack() }
                     )
                 }
             }

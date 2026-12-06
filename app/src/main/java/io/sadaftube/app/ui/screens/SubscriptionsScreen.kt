@@ -70,6 +70,8 @@ fun SubscriptionsScreen(
     rssFeedFetcher: RssFeedFetcher,
     onChannelClick: (String) -> Unit,
     onVideoClick: (VideoItem) -> Unit,
+    isSignedIn: Boolean = false,
+    accountSubsLoader: (suspend () -> Result<List<VideoItem>>)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -101,19 +103,21 @@ fun SubscriptionsScreen(
     }
 
     fun loadRssFeed(refresh: Boolean = false) {
-        if (subscriptions.isEmpty()) {
-            feedVideos = emptyList()
-            return
-        }
         scope.launch {
             if (refresh) isRefreshing = true else isLoading = true
-            feedVideos = rssFeedFetcher.fetchFeed(subscriptions)
+            val accountVideos = if (isSignedIn && accountSubsLoader != null) {
+                accountSubsLoader().getOrDefault(emptyList())
+            } else emptyList()
+            val localVideos = if (subscriptions.isNotEmpty()) {
+                rssFeedFetcher.fetchFeed(subscriptions)
+            } else emptyList()
+            feedVideos = (accountVideos + localVideos).distinctBy { it.id }
             isLoading = false
             isRefreshing = false
         }
     }
 
-    LaunchedEffect(subscriptions.size) {
+    LaunchedEffect(subscriptions.size, isSignedIn) {
         loadRssFeed(refresh = false)
     }
 
@@ -135,7 +139,7 @@ fun SubscriptionsScreen(
             )
         }
     ) { innerPadding ->
-        if (subscriptions.isEmpty()) {
+        if (subscriptions.isEmpty() && !isSignedIn) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()

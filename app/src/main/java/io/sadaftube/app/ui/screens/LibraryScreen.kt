@@ -58,6 +58,8 @@ fun LibraryScreen(
     libraryRepository: LibraryRepository,
     onVideoClick: (VideoItem) -> Unit,
     downloadsContent: @Composable (() -> Unit)? = null,
+    isSignedIn: Boolean = false,
+    accountHistoryLoader: (suspend () -> Result<List<VideoItem>>)? = null,
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
@@ -65,9 +67,21 @@ fun LibraryScreen(
     var selectedPlaylist by remember { mutableStateOf<PlaylistEntity?>(null) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
+    var accountHistory by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
 
-    val history by libraryRepository.observeHistory().collectAsState(initial = emptyList())
+    val localHistory by libraryRepository.observeHistory().collectAsState(initial = emptyList())
+    val history = remember(localHistory, accountHistory) {
+        (localHistory + accountHistory).distinctBy { it.id }
+    }
     val playlists by libraryRepository.observePlaylists().collectAsState(initial = emptyList())
+
+    androidx.compose.runtime.LaunchedEffect(isSignedIn) {
+        accountHistory = if (isSignedIn && accountHistoryLoader != null) {
+            accountHistoryLoader().getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+    }
 
     Scaffold(
         modifier = modifier,

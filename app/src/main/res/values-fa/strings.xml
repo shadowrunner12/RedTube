@@ -100,4 +100,12 @@
     <string name="download_started">دانلود آغاز شد</string>
     <string name="download_failed">دانلود ناموفق بود</string>
     <string name="incognito_banner">حالت ناشناس فعال است — تاریخچه ثبت نمی‌شود</string>
+
+    <!-- Phase 4: Google Sign-in & Account -->
+    <string name="account_section">حساب کاربری</string>
+    <string name="google_sign_in">ورود با حساب گوگل</string>
+    <string name="google_signed_in">وارد شده (نشست رمزنگاری‌شده)</string>
+    <string name="sign_out_wipe">خروج و پاک‌سازی کامل نشست</string>
+    <string name="signed_out_toast">خروج انجام شد و نشست پاک شد</string>
+    <string name="sign_in_risk_notice">توجه: ورود به حساب گوگل در کلاینت غیررسمی ممکن است ریسک محدودیت حساب داشته باشد. استفاده از حساب فرعی یا حالت مهمان توصیه می‌شود. کوکی‌های نشست با Android Keystore رمزنگاری می‌شوند.</string>
 </resources>

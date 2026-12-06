@@ -100,4 +100,12 @@
     <string name="download_started">Download started</string>
     <string name="download_failed">Download failed</string>
     <string name="incognito_banner">Incognito active — watch history is paused</string>
+
+    <!-- Phase 4: Google Sign-in & Account -->
+    <string name="account_section">Account</string>
+    <string name="google_sign_in">Sign in with Google</string>
+    <string name="google_signed_in">Signed in (Encrypted session)</string>
+    <string name="sign_out_wipe">Sign out &amp; wipe session</string>
+    <string name="signed_out_toast">Signed out and session wiped</string>
+    <string name="sign_in_risk_notice">Note: Signing in on a third-party client carries a small account risk under YouTube ToS. Using a secondary account or Guest mode is recommended. Session cookies are stored encrypted via Android Keystore.</string>
 </resources>
