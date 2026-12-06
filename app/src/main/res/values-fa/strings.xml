@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">صدف‌تیوب</string>
+
+    <!-- Bottom navigation -->
+    <string name="nav_home">خانه</string>
+    <string name="nav_shorts">شورتس</string>
+    <string name="nav_subscriptions">اشتراک‌ها</string>
+    <string name="nav_library">کتابخانه</string>
+    <string name="nav_music_mode">موسیقی</string>
+
+    <!-- Common -->
+    <string name="search_hint">جستجوی ویدیو، کانال…</string>
+    <string name="search_music_hint">جستجوی آهنگ، هنرمند، آلبوم…</string>
+    <string name="search">جستجو</string>
+    <string name="clear">پاک کردن</string>
+    <string name="back">بازگشت</string>
+    <string name="retry">تلاش مجدد</string>
+    <string name="close">بستن</string>
+    <string name="cancel">انصراف</string>
+    <string name="save">ذخیره</string>
+    <string name="delete">حذف</string>
+    <string name="settings">تنظیمات</string>
+    <string name="guest_mode">حالت مهمان</string>
+    <string name="incognito_mode">ناشناس</string>
+    <string name="live">زنده</string>
+
+    <!-- Home & Feed -->
+    <string name="trending">پرطرفدار</string>
+    <string name="music_trending">موسیقی‌های پرطرفدار</string>
+    <string name="empty_feed">هنوز ویدیویی بارگذاری نشده است</string>
+    <string name="extractor_error_title">بارگذاری از یوتیوب ناموفق بود</string>
+    <string name="extractor_error_hint">یوتیوب مرتب ساختار خود را تغییر می‌دهد. دوباره تلاش کنید یا از بخش تنظیمات بروزرسانی استخراج‌کننده / گزارش خطا را بررسی کنید.</string>
+    <string name="report_extractor_issue">بروزرسانی استخراج‌کننده / گزارش خطا</string>
+
+    <!-- Player -->
+    <string name="play">پخش</string>
+    <string name="pause">توقف</string>
+    <string name="quality">کیفیت</string>
+    <string name="auto_quality">خودکار</string>
+    <string name="audio_only">فقط صدا</string>
+    <string name="speed">سرعت</string>
+    <string name="fullscreen">تمام‌صفحه</string>
+    <string name="minimize">کوچک‌سازی</string>
+    <string name="pip">تصویر در تصویر</string>
+    <string name="up_next">ویدیوی بعدی</string>
+    <string name="views_format">%1$s بازدید</string>
+    <string name="subscribers_format">%1$s مشترک</string>
+    <string name="share">اشتراک‌گذاری</string>
+    <string name="download">دانلود</string>
+    <string name="add_to_playlist">ذخیره</string>
+    <string name="subscribe">عضویت</string>
+    <string name="subscribed">عضو شده</string>
+    <string name="original_audio">صدای اصلی</string>
+    <string name="sponsor_skipped">%1$s رد شد</string>
+    <string name="undo">برگرداندن</string>
+
+    <!-- Placeholders for upcoming phases -->
+    <string name="subscriptions_empty">هنوز اشتراکی ندارید. در کانال‌ها عضو شوید یا از Google Takeout وارد کنید.</string>
+    <string name="library_history">تاریخچه</string>
+    <string name="library_playlists">فهرست‌های پخش</string>
+    <string name="library_downloads">دانلودها</string>
+    <string name="shorts_empty">در حال بارگذاری شورتس…</string>
+
+    <!-- Settings -->
+    <string name="theme_title">پوسته</string>
+    <string name="theme_system">پیش‌فرض سیستم</string>
+    <string name="theme_light">روشن</string>
+    <string name="theme_dark">تیره</string>
+    <string name="theme_amoled">مشکی خالص (AMOLED)</string>
+    <string name="dynamic_color">رنگ پویا</string>
+    <string name="language_title">زبان</string>
+    <string name="language_system">پیش‌فرض سیستم</string>
+    <string name="language_en">English</string>
+    <string name="language_fa">فارسی</string>
+</resources>

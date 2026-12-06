@@ -1,0 +1,112 @@
+package io.sadaftube.app.domain.model
+
+data class VideoItem(
+    val id: String,
+    val title: String,
+    val channelName: String,
+    val channelId: String = "",
+    val channelUrl: String = "",
+    val channelAvatarUrl: String? = null,
+    val thumbnailUrl: String,
+    val durationSeconds: Long = -1L,
+    val viewCount: Long = -1L,
+    val uploadDate: String = "",
+    val isShort: Boolean = false,
+    val isLive: Boolean = false
+) {
+    val watchUrl: String
+        get() = "https://www.youtube.com/watch?v=$id"
+}
+
+data class ChannelItem(
+    val id: String,
+    val name: String,
+    val url: String,
+    val avatarUrl: String? = null,
+    val bannerUrl: String? = null,
+    val subscriberCount: Long = -1L,
+    val description: String = ""
+)
+
+data class StreamOption(
+    val id: String,
+    val label: String,
+    val height: Int = 0,
+    val fps: Int = 0,
+    val bitrate: Int = 0,
+    val mimeType: String = "",
+    val url: String,
+    val isVideoOnly: Boolean = false,
+    val isAudioOnly: Boolean = false,
+    val audioTrackId: String? = null,
+    val audioTrackName: String? = null,
+    val audioLocale: String? = null,
+    val isOriginalAudio: Boolean = false
+)
+
+data class VideoStreamDetails(
+    val video: VideoItem,
+    val description: String = "",
+    val likeCount: Long = -1L,
+    val dislikeCount: Long = -1L,
+    val subscriberCount: Long = -1L,
+    val muxedStreams: List<StreamOption> = emptyList(),
+    val videoOnlyStreams: List<StreamOption> = emptyList(),
+    val audioStreams: List<StreamOption> = emptyList(),
+    val hlsUrl: String? = null,
+    val dashUrl: String? = null,
+    val relatedVideos: List<VideoItem> = emptyList(),
+    val extractedAtMs: Long = System.currentTimeMillis()
+) {
+    /**
+     * All selectable video quality options (highest resolution first), combining
+     * video-only adaptive streams (paired with best audio) and muxed streams.
+     */
+    fun qualityOptions(): List<StreamOption> {
+        val byHeight = LinkedHashMap<Int, StreamOption>()
+        (videoOnlyStreams + muxedStreams)
+            .filter { it.height > 0 && it.url.isNotBlank() }
+            .sortedWith(compareByDescending<StreamOption> { it.height }.thenByDescending { it.fps }.thenByDescending { it.bitrate })
+            .forEach { option ->
+                val existing = byHeight[option.height]
+                if (existing == null || (existing.isVideoOnly && !option.isVideoOnly && existing.fps <= option.fps)) {
+                    byHeight[option.height] = option
+                }
+            }
+        return byHeight.values.toList()
+    }
+
+    /**
+     * Picks the preferred audio stream, respecting original-audio lock when enabled.
+     */
+    fun bestAudioStream(preferOriginal: Boolean): StreamOption? {
+        if (audioStreams.isEmpty()) return null
+        val candidates = if (preferOriginal) {
+            val originals = audioStreams.filter { it.isOriginalAudio }
+            if (originals.isNotEmpty()) originals else audioStreams
+        } else {
+            audioStreams
+        }
+        return candidates.maxByOrNull { it.bitrate }
+    }
+}
+
+enum class ThemeMode {
+    SYSTEM, LIGHT, DARK, AMOLED
+}
+
+data class AppSettings(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val dynamicColor: Boolean = true,
+    val languageTag: String = "", // "" = system default, "en", "fa"
+    val showShorts: Boolean = true,
+    val showMusicMode: Boolean = true,
+    val showDislikes: Boolean = true,
+    val sponsorBlockEnabled: Boolean = true,
+    val sponsorBlockCategories: Set<String> = setOf("sponsor", "selfpromo", "interaction", "intro", "outro"),
+    val originalAudioLock: Boolean = true,
+    val defaultQualityHeight: Int = 720,
+    val defaultPlaybackSpeed: Float = 1.0f,
+    val incognitoMode: Boolean = false,
+    val musicModeActive: Boolean = false
+)
