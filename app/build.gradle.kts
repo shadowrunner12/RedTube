@@ -18,10 +18,10 @@ val signingProps = Properties().apply {
 fun signingProp(key: String, envKey: String): String? =
     System.getenv(envKey)?.takeIf { it.isNotBlank() } ?: signingProps.getProperty(key)?.takeIf { it.isNotBlank() }
 
-val releaseKeystorePath = signingProp("storeFile", "SADAFTUBE_KEYSTORE_PATH")
-val releaseKeystorePassword = signingProp("storePassword", "SADAFTUBE_KEYSTORE_PASSWORD")
-val releaseKeyAlias = signingProp("keyAlias", "SADAFTUBE_KEY_ALIAS")
-val releaseKeyPassword = signingProp("keyPassword", "SADAFTUBE_KEY_PASSWORD")
+val releaseKeystorePath = signingProp("storeFile", "REDTUBE_KEYSTORE_PATH")
+val releaseKeystorePassword = signingProp("storePassword", "REDTUBE_KEYSTORE_PASSWORD")
+val releaseKeyAlias = signingProp("keyAlias", "REDTUBE_KEY_ALIAS")
+val releaseKeyPassword = signingProp("keyPassword", "REDTUBE_KEY_PASSWORD")
 val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() &&
     !releaseKeystorePassword.isNullOrBlank() &&
     !releaseKeyAlias.isNullOrBlank() &&
@@ -33,7 +33,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "io.sadaftube.app"
+        applicationId = "io.redtube.app"
         minSdk = 26
         targetSdk = 35
         versionCode = 1

@@ -285,7 +285,7 @@ fun SettingsScreen(
             text = {
                 Text(
                     text = """
-                        • SadafTube — GPL-3.0
+                        • RedTube — GPL-3.0
                         • NewPipeExtractor (v0.25.2) — GPL-3.0
                         • AndroidX Compose, Media3, Room, DataStore, WorkManager, Navigation — Apache-2.0
                         • OkHttp (4.12.0) — Apache-2.0

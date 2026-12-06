@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">SadafTube</string>
+    <string name="app_name">RedTube</string>
 
     <!-- Bottom navigation -->
     <string name="nav_home">Home</string>

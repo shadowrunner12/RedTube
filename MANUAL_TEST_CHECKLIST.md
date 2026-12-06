@@ -1,4 +1,4 @@
-# SadafTube Manual Test Checklist
+# RedTube Manual Test Checklist
 
 ## Phase 1 — Core Playback, Theme, RTL & Guest Mode
 - [ ] Cold launch on a mid-range device completes smoothly with no ANR or jank.
@@ -40,4 +40,4 @@
 
 ## Phase 5 — Release Build & R8 Verification
 - [ ] Install `app-release-unsigned.apk` (signed with a test key) on a device and verify no R8 `ClassNotFoundException` or serialization crashes on NewPipeExtractor, SponsorBlock, Return YouTube Dislike, Room, or InnerTube.
-- [ ] Verify `adb shell dumpsys package io.sadaftube.app | grep permission` shows only `INTERNET`, `POST_NOTIFICATIONS`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `FOREGROUND_SERVICE_DATA_SYNC`.
+- [ ] Verify `adb shell dumpsys package io.redtube.app | grep permission` shows only `INTERNET`, `POST_NOTIFICATIONS`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `FOREGROUND_SERVICE_DATA_SYNC`.

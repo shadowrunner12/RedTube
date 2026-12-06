@@ -1,4 +1,4 @@
-# SadafTube (صدف‌تیوب)
+# RedTube (ردتیوب)
 
 A clean, privacy-focused, Material 3 YouTube client for Android built with Jetpack Compose, Media3 (ExoPlayer), and NewPipeExtractor — featuring full English and Persian (Farsi) RTL localization.
 
@@ -51,10 +51,10 @@ Output APK: `app/build/outputs/apk/debug/app-debug.apk`
 Output APK: `app/build/outputs/apk/release/app-release-unsigned.apk` (or `app-release.apk` when signing is configured).
 
 To sign a release build, either copy `signing.properties.example` to `signing.properties` (gitignored) or export:
-- `SADAFTUBE_KEYSTORE_PATH`
-- `SADAFTUBE_KEYSTORE_PASSWORD`
-- `SADAFTUBE_KEY_ALIAS`
-- `SADAFTUBE_KEY_PASSWORD`
+- `REDTUBE_KEYSTORE_PATH`
+- `REDTUBE_KEYSTORE_PASSWORD`
+- `REDTUBE_KEY_ALIAS`
+- `REDTUBE_KEY_PASSWORD`
 
 ## Pinned Dependencies & Licenses
 
@@ -76,7 +76,7 @@ To sign a release build, either copy `signing.properties.example` to `signing.pr
 
 ## Legal Note
 
-SadafTube is an independent, free and open-source project licensed under the GNU GPL v3.0. It is not affiliated with, endorsed by, or sponsored by Google LLC or YouTube. Users are responsible for complying with applicable laws and terms of service in their jurisdiction.
+RedTube is an independent, free and open-source project licensed under the GNU GPL v3.0. It is not affiliated with, endorsed by, or sponsored by Google LLC or YouTube. Users are responsible for complying with applicable laws and terms of service in their jurisdiction.
 
 ## License
 

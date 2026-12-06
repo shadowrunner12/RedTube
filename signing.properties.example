@@ -1,11 +1,11 @@
 # Copy this file to signing.properties (gitignored) or set the corresponding
 # environment variables before running ./gradlew assembleRelease:
-#   SADAFTUBE_KEYSTORE_PATH
-#   SADAFTUBE_KEYSTORE_PASSWORD
-#   SADAFTUBE_KEY_ALIAS
-#   SADAFTUBE_KEY_PASSWORD
+#   REDTUBE_KEYSTORE_PATH
+#   REDTUBE_KEYSTORE_PASSWORD
+#   REDTUBE_KEY_ALIAS
+#   REDTUBE_KEY_PASSWORD
 
 storeFile=/absolute/path/to/your-release.jks
 storePassword=CHANGE_ME
-keyAlias=sadaftube
+keyAlias=redtube
 keyPassword=CHANGE_ME

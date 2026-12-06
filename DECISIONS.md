@@ -2,11 +2,11 @@
 
 ## 1. Extractor: NewPipeExtractor (`v0.25.2`)
 - **Decision**: Use `com.github.TeamNewPipe:NewPipeExtractor` over JitPack with a clean `OkHttpDownloader` and an in-memory LRU cache (20-minute TTL).
-- **Rationale**: NewPipeExtractor is the most actively maintained JVM YouTube extractor (covering streams, adaptive audio tracks with `AudioTrackType.ORIGINAL`, Shorts, Music search, and channels). Because it is GPL-3.0, SadafTube is licensed under GPL-3.0.
+- **Rationale**: NewPipeExtractor is the most actively maintained JVM YouTube extractor (covering streams, adaptive audio tracks with `AudioTrackType.ORIGINAL`, Shorts, Music search, and channels). Because it is GPL-3.0, RedTube is licensed under GPL-3.0.
 - **Maintenance risk**: YouTube frequently changes page structures and signature/poToken checks. We surface a friendly retry UI and an in-app "Update extractor / Report issue" link + cache-clear button in Settings.
 
 ## 2. Dependency Injection: Lightweight Manual `AppContainer`
-- **Decision**: Use a lazy `AppContainer` in `SadafTubeApp` instead of Hilt/Dagger.
+- **Decision**: Use a lazy `AppContainer` in `RedTubeApp` instead of Hilt/Dagger.
 - **Rationale**: Eliminates annotation processing overhead on startup, reduces APK size, keeps cold start fast (<1s target), and keeps the dependency graph transparent and trivial to test.
 
 ## 3. Session Encryption: Android Keystore AES-256-GCM

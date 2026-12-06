@@ -21,5 +21,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "SadafTube"
+rootProject.name = "RedTube"
 include(":app")
