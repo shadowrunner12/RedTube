@@ -92,4 +92,12 @@
     <string name="sponsorblock_title">SponsorBlock</string>
     <string name="original_audio_lock_title">Lock original audio track</string>
     <string name="original_audio_lock_desc">Prevent YouTube auto-dubbing tracks</string>
+
+    <!-- Phase 3: Downloads, PiP, Shorts, Incognito -->
+    <string name="downloads_empty">No offline downloads yet</string>
+    <string name="download_video">Download video (MP4)</string>
+    <string name="download_audio">Download audio only (M4A)</string>
+    <string name="download_started">Download started</string>
+    <string name="download_failed">Download failed</string>
+    <string name="incognito_banner">Incognito active — watch history is paused</string>
 </resources>

@@ -7,6 +7,7 @@ import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import io.sadaftube.app.data.download.OfflineDownloadManager
 import io.sadaftube.app.data.extractor.YouTubeExtractorService
 import io.sadaftube.app.data.local.SadafDatabase
 import io.sadaftube.app.data.network.ReturnYouTubeDislikeClient
@@ -40,6 +41,10 @@ class AppContainer(application: Application) {
             playlistDao = database.playlistDao(),
             downloadDao = database.downloadDao()
         )
+    }
+
+    val downloadManager: OfflineDownloadManager by lazy {
+        OfflineDownloadManager(application, libraryRepository)
     }
 
     val settingsRepository: SettingsRepository by lazy {

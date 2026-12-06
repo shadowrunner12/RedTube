@@ -1,10 +1,13 @@
 package io.sadaftube.app.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -13,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -48,9 +52,13 @@ fun HomeScreen(
     extractorService: YouTubeExtractorService,
     settings: AppSettings,
     onToggleMusicMode: (Boolean) -> Unit,
+    onToggleIncognito: (Boolean) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
     onVideoClick: (VideoItem) -> Unit,
+    onChannelClick: (String) -> Unit,
+    accountFeedLoader: (suspend () -> Result<List<VideoItem>>)? = null,
+    isSignedIn: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var videos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
@@ -63,19 +71,25 @@ fun HomeScreen(
         scope.launch {
             if (refresh) isRefreshing = true else isLoading = true
             errorMessage = null
-            extractorService.getTrending(musicOnly = settings.musicModeActive)
-                .onSuccess { list ->
-                    videos = list
+            val result = if (isSignedIn && !settings.incognitoMode && !settings.musicModeActive && accountFeedLoader != null) {
+                val accRes = accountFeedLoader()
+                if (accRes.isSuccess && accRes.getOrNull().orEmpty().isNotEmpty()) {
+                    accRes
+                } else {
+                    extractorService.getTrending(musicOnly = false)
                 }
-                .onFailure { err ->
-                    errorMessage = err.localizedMessage ?: "Failed to load feed"
-                }
+            } else {
+                extractorService.getTrending(musicOnly = settings.musicModeActive)
+            }
+            result
+                .onSuccess { list -> videos = list }
+                .onFailure { err -> errorMessage = err.localizedMessage ?: "Failed to load feed" }
             isLoading = false
             isRefreshing = false
         }
     }
 
-    LaunchedEffect(settings.musicModeActive) {
+    LaunchedEffect(settings.musicModeActive, isSignedIn, settings.incognitoMode) {
         loadFeed(refresh = false)
     }
 
@@ -109,6 +123,17 @@ fun HomeScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { onToggleIncognito(!settings.incognitoMode) }) {
+                        Icon(
+                            imageVector = Icons.Rounded.VisibilityOff,
+                            contentDescription = stringResource(R.string.incognito_mode),
+                            tint = if (settings.incognitoMode) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
                     IconButton(onClick = onOpenSearch) {
                         Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.search))
                     }
@@ -119,47 +144,77 @@ fun HomeScreen(
             )
         }
     ) { innerPadding ->
-        PullToRefreshBox(
-            isRefreshing = isRefreshing,
-            onRefresh = { loadFeed(refresh = true) },
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            when {
-                isLoading && videos.isEmpty() -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
+            if (settings.incognitoMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.secondaryContainer)
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VisibilityOff,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    Text(
+                        text = stringResource(R.string.incognito_banner),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
                 }
-                errorMessage != null && videos.isEmpty() -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        ExtractorErrorState(
-                            errorDetail = errorMessage,
-                            onRetry = { loadFeed(refresh = false) },
-                            onOpenSettings = onOpenSettings
-                        )
+            }
+
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = { loadFeed(refresh = true) },
+                modifier = Modifier.fillMaxSize()
+            ) {
+                when {
+                    isLoading && videos.isEmpty() -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
                     }
-                }
-                else -> {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 16.dp)
-                    ) {
-                        item(key = "section_title") {
-                            Text(
-                                text = stringResource(
-                                    if (settings.musicModeActive) R.string.music_trending else R.string.trending
-                                ),
-                                style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    errorMessage != null && videos.isEmpty() -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            ExtractorErrorState(
+                                errorDetail = errorMessage,
+                                onRetry = { loadFeed(refresh = false) },
+                                onOpenSettings = onOpenSettings
                             )
                         }
-                        items(videos, key = { it.id }) { video ->
-                            VideoCard(
-                                video = video,
-                                onClick = { onVideoClick(video) }
-                            )
+                    }
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = 16.dp)
+                        ) {
+                            item(key = "section_title") {
+                                Text(
+                                    text = stringResource(
+                                        if (settings.musicModeActive) R.string.music_trending else R.string.trending
+                                    ),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                            }
+                            items(videos, key = { it.id }) { video ->
+                                VideoCard(
+                                    video = video,
+                                    onClick = { onVideoClick(video) },
+                                    onChannelClick = {
+                                        if (video.channelId.isNotBlank()) onChannelClick(video.channelId)
+                                    }
+                                )
+                            }
                         }
                     }
                 }

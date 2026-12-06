@@ -92,4 +92,12 @@
     <string name="sponsorblock_title">اسپانسر‌بلاک (SponsorBlock)</string>
     <string name="original_audio_lock_title">قفل روی صدای اصلی</string>
     <string name="original_audio_lock_desc">جلوگیری از پخش دوبله خودکار یوتیوب</string>
+
+    <!-- Phase 3: Downloads, PiP, Shorts, Incognito -->
+    <string name="downloads_empty">هنوز دانلودی ندارید</string>
+    <string name="download_video">دانلود ویدیو (MP4)</string>
+    <string name="download_audio">دانلود فقط صدا (M4A)</string>
+    <string name="download_started">دانلود آغاز شد</string>
+    <string name="download_failed">دانلود ناموفق بود</string>
+    <string name="incognito_banner">حالت ناشناس فعال است — تاریخچه ثبت نمی‌شود</string>
 </resources>

@@ -1,11 +1,18 @@
 package io.sadaftube.app
 
+import android.app.PictureInPictureParams
+import android.content.ComponentName
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.util.Rational
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.animation.AnimatedVisibility
@@ -13,16 +20,26 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Subscriptions
+import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Whatshot
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -31,11 +48,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.os.LocaleListCompat
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import androidx.media3.ui.PlayerView
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -43,16 +71,19 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.google.common.util.concurrent.ListenableFuture
 import io.sadaftube.app.domain.model.AppSettings
 import io.sadaftube.app.domain.model.VideoItem
+import io.sadaftube.app.player.PlaybackService
 import io.sadaftube.app.ui.components.FullPlayerOverlay
 import io.sadaftube.app.ui.components.MiniPlayerBar
 import io.sadaftube.app.ui.screens.ChannelScreen
+import io.sadaftube.app.ui.screens.DownloadsTabContent
 import io.sadaftube.app.ui.screens.HomeScreen
 import io.sadaftube.app.ui.screens.LibraryScreen
 import io.sadaftube.app.ui.screens.SearchScreen
 import io.sadaftube.app.ui.screens.SettingsScreen
-import io.sadaftube.app.ui.screens.ShortsPlaceholderScreen
+import io.sadaftube.app.ui.screens.ShortsScreen
 import io.sadaftube.app.ui.screens.SubscriptionsScreen
 import io.sadaftube.app.ui.theme.SadafTubeTheme
 import kotlinx.coroutines.launch
@@ -79,6 +110,22 @@ class MainActivity : AppCompatActivity() {
     private val appContainer: AppContainer
         get() = (application as SadafTubeApp).container
 
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private val inPipState = mutableStateOf(false)
+
+    @OptIn(UnstableApi::class)
+    override fun onStart() {
+        super.onStart()
+        val sessionToken = SessionToken(this, ComponentName(this, PlaybackService::class.java))
+        controllerFuture = MediaController.Builder(this, sessionToken).buildAsync()
+    }
+
+    override fun onStop() {
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -87,6 +134,7 @@ class MainActivity : AppCompatActivity() {
         setContent {
             val settings by appContainer.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
             val playerState by appContainer.playerController.uiState.collectAsState()
+            val isInPip by inPipState
 
             LaunchedEffect(settings) {
                 appContainer.playerController.updateSettings(settings)
@@ -96,12 +144,17 @@ class MainActivity : AppCompatActivity() {
                 themeMode = settings.themeMode,
                 dynamicColor = settings.dynamicColor
             ) {
-                SadafTubeRoot(
-                    container = appContainer,
-                    settings = settings,
-                    playerState = playerState,
-                    onApplyLanguage = { tag -> applyLanguage(tag) }
-                )
+                if (isInPip) {
+                    PipVideoSurface(exoPlayer = appContainer.playerController.exoPlayer)
+                } else {
+                    SadafTubeRoot(
+                        container = appContainer,
+                        settings = settings,
+                        playerState = playerState,
+                        onApplyLanguage = { tag -> applyLanguage(tag) },
+                        onEnterPip = { enterPipIfPossible() }
+                    )
+                }
             }
         }
     }
@@ -109,6 +162,28 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleDeepLink(intent)
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        val state = appContainer.playerController.uiState.value
+        if (state.isExpanded && state.isPlaying && !state.audioOnlyMode) {
+            enterPipIfPossible()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPipState.value = isInPictureInPictureMode
+    }
+
+    private fun enterPipIfPossible() {
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(true)
+        }
+        runCatching { enterPictureInPictureMode(builder.build()) }
     }
 
     private fun handleDeepLink(intent: Intent?) {
@@ -134,17 +209,39 @@ class MainActivity : AppCompatActivity() {
     }
 }
 
+@OptIn(UnstableApi::class)
+@Composable
+private fun PipVideoSurface(exoPlayer: androidx.media3.exoplayer.ExoPlayer) {
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    player = exoPlayer
+                    useController = false
+                }
+            },
+            update = { if (it.player !== exoPlayer) it.player = exoPlayer },
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+}
+
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SadafTubeRoot(
     container: AppContainer,
     settings: AppSettings,
     playerState: io.sadaftube.app.player.PlayerUiState,
-    onApplyLanguage: (String) -> Unit
+    onApplyLanguage: (String) -> Unit,
+    onEnterPip: () -> Unit
 ) {
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+
+    var downloadTarget by remember { mutableStateOf<VideoItem?>(null) }
 
     val tabs = buildList {
         add(BottomNavTab(Routes.HOME, R.string.nav_home, Icons.Rounded.Home))
@@ -216,6 +313,9 @@ private fun SadafTubeRoot(
                         onToggleMusicMode = { active ->
                             scope.launch { container.settingsRepository.setMusicModeActive(active) }
                         },
+                        onToggleIncognito = { enabled ->
+                            scope.launch { container.settingsRepository.setIncognitoMode(enabled) }
+                        },
                         onOpenSearch = { navController.navigate(Routes.SEARCH) },
                         onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                         onVideoClick = { video ->
@@ -223,11 +323,19 @@ private fun SadafTubeRoot(
                                 video = video,
                                 audioOnly = settings.musicModeActive
                             )
-                        }
+                        },
+                        onChannelClick = { chId -> navController.navigate(Routes.channelRoute(chId)) }
                     )
                 }
                 composable(Routes.SHORTS) {
-                    ShortsPlaceholderScreen()
+                    ShortsScreen(
+                        extractorService = container.extractorService,
+                        onPlayShort = { video ->
+                            container.playerController.playVideo(video, audioOnly = false)
+                        },
+                        onChannelClick = { chId -> navController.navigate(Routes.channelRoute(chId)) },
+                        onOpenSettings = { navController.navigate(Routes.SETTINGS) }
+                    )
                 }
                 composable(Routes.SUBSCRIPTIONS) {
                     SubscriptionsScreen(
@@ -244,6 +352,15 @@ private fun SadafTubeRoot(
                         libraryRepository = container.libraryRepository,
                         onVideoClick = { video ->
                             container.playerController.playVideo(video, audioOnly = settings.musicModeActive)
+                        },
+                        downloadsContent = {
+                            DownloadsTabContent(
+                                libraryRepository = container.libraryRepository,
+                                downloadManager = container.downloadManager,
+                                onPlayOffline = { video, path, audioOnly ->
+                                    container.playerController.playLocalFile(video, path, audioOnly)
+                                }
+                            )
                         }
                     )
                 }
@@ -306,6 +423,7 @@ private fun SadafTubeRoot(
                 libraryRepository = container.libraryRepository,
                 onMinimize = { container.playerController.minimizePlayer() },
                 onToggleFullscreen = { container.playerController.toggleFullscreen() },
+                onEnterPip = onEnterPip,
                 onSelectQuality = { container.playerController.selectQuality(it) },
                 onSelectSpeed = { container.playerController.setPlaybackSpeed(it) },
                 onSeekBy = { delta -> container.playerController.seekBy(delta) },
@@ -313,6 +431,7 @@ private fun SadafTubeRoot(
                     scope.launch { container.settingsRepository.setOriginalAudioLock(locked) }
                 },
                 onUndoSponsorSkip = { container.playerController.undoSponsorSkip() },
+                onDownloadClick = { video -> downloadTarget = video },
                 onChannelClick = { chId -> navController.navigate(Routes.channelRoute(chId)) },
                 onPlayRelated = { related ->
                     container.playerController.playVideo(related, audioOnly = settings.musicModeActive)
@@ -323,6 +442,35 @@ private fun SadafTubeRoot(
                     navController.navigate(Routes.SETTINGS)
                 }
             )
+        }
+    }
+
+    downloadTarget?.let { video ->
+        ModalBottomSheet(onDismissRequest = { downloadTarget = null }) {
+            Text(
+                text = stringResource(R.string.download),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.download_video)) },
+                leadingContent = { Icon(Icons.Rounded.VideoFile, contentDescription = null) },
+                modifier = Modifier.clickable {
+                    container.downloadManager.enqueueDownload(video, audioOnly = false)
+                    Toast.makeText(context, context.getString(R.string.download_started), Toast.LENGTH_SHORT).show()
+                    downloadTarget = null
+                }
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.download_audio)) },
+                leadingContent = { Icon(Icons.Rounded.Headphones, contentDescription = null) },
+                modifier = Modifier.clickable {
+                    container.downloadManager.enqueueDownload(video, audioOnly = true)
+                    Toast.makeText(context, context.getString(R.string.download_started), Toast.LENGTH_SHORT).show()
+                    downloadTarget = null
+                }
+            )
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }
