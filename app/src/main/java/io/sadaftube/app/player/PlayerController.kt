@@ -1,14 +1,17 @@
 package io.sadaftube.app.player
 
 import android.content.Context
+import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -16,6 +19,11 @@ import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import io.sadaftube.app.data.extractor.OkHttpDownloader
 import io.sadaftube.app.data.extractor.YouTubeExtractorService
+import io.sadaftube.app.data.network.ReturnYouTubeDislikeClient
+import io.sadaftube.app.data.network.SponsorBlockClient
+import io.sadaftube.app.data.network.SponsorSegment
+import io.sadaftube.app.data.repository.LibraryRepository
+import io.sadaftube.app.domain.model.AppSettings
 import io.sadaftube.app.domain.model.StreamOption
 import io.sadaftube.app.domain.model.VideoItem
 import io.sadaftube.app.domain.model.VideoStreamDetails
@@ -31,12 +39,18 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import java.io.File
 
 data class PlayerUiState(
     val currentVideo: VideoItem? = null,
     val streamDetails: VideoStreamDetails? = null,
     val selectedQuality: StreamOption? = null,
     val audioOnlyMode: Boolean = false,
+    val originalAudioLocked: Boolean = true,
+    val dislikeCount: Long = -1L,
+    val sponsorSegments: List<SponsorSegment> = emptyList(),
+    val lastSkippedCategory: String? = null,
+    val isOfflinePlayback: Boolean = false,
     val isLoading: Boolean = false,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
@@ -51,17 +65,21 @@ data class PlayerUiState(
 @OptIn(UnstableApi::class)
 class PlayerController(
     context: Context,
-    private val okHttpClient: OkHttpClient,
-    private val extractorService: YouTubeExtractorService
+    okHttpClient: OkHttpClient,
+    private val extractorService: YouTubeExtractorService,
+    private val sponsorBlockClient: SponsorBlockClient,
+    private val dislikeClient: ReturnYouTubeDislikeClient,
+    private val libraryRepository: LibraryRepository
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
+    private val okHttpDataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
         .setUserAgent(OkHttpDownloader.USER_AGENT)
+    private val defaultDataSourceFactory = DefaultDataSource.Factory(appContext, okHttpDataSourceFactory)
 
     val exoPlayer: ExoPlayer = ExoPlayer.Builder(appContext)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+        .setMediaSourceFactory(DefaultMediaSourceFactory(defaultDataSourceFactory))
         .setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -72,13 +90,15 @@ class PlayerController(
         .setHandleAudioBecomingNoisy(true)
         .build()
 
+    private val sponsorBlockHandler = SponsorBlockHandler()
+
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
     private var loadJob: Job? = null
     private var progressJob: Job? = null
-    private var preferOriginalAudio: Boolean = true
-    private var preferredQualityHeight: Int = 720
+    private var skipToastJob: Job? = null
+    private var currentSettings: AppSettings = AppSettings()
 
     init {
         exoPlayer.addListener(object : Player.Listener {
@@ -109,34 +129,59 @@ class PlayerController(
         progressJob = scope.launch {
             while (isActive) {
                 if (exoPlayer.isPlaying) {
-                    _uiState.update {
-                        it.copy(
-                            positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
-                            durationMs = exoPlayer.duration.coerceAtLeast(0L)
-                        )
+                    val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    val dur = exoPlayer.duration.coerceAtLeast(0L)
+                    _uiState.update { it.copy(positionMs = pos, durationMs = dur) }
+
+                    // SponsorBlock auto-skip check
+                    if (currentSettings.sponsorBlockEnabled) {
+                        val skipAction = sponsorBlockHandler.checkPosition(pos)
+                        if (skipAction != null) {
+                            exoPlayer.seekTo(skipAction.toPositionMs)
+                            showSkipToast(skipAction.segment.category)
+                        }
                     }
                 }
-                delay(500L)
+                delay(350L)
             }
         }
     }
 
-    fun updatePreferences(originalAudioLock: Boolean, defaultQualityHeight: Int, defaultSpeed: Float) {
-        preferOriginalAudio = originalAudioLock
-        preferredQualityHeight = defaultQualityHeight
+    fun updateSettings(settings: AppSettings) {
+        val oldOriginalLock = currentSettings.originalAudioLock
+        currentSettings = settings
+        sponsorBlockHandler.updateCategories(
+            if (settings.sponsorBlockEnabled) settings.sponsorBlockCategories else emptySet()
+        )
+        _uiState.update { it.copy(originalAudioLocked = settings.originalAudioLock) }
         if (_uiState.value.currentVideo == null) {
-            setPlaybackSpeed(defaultSpeed)
+            setPlaybackSpeed(settings.defaultPlaybackSpeed)
+        } else if (oldOriginalLock != settings.originalAudioLock && _uiState.value.streamDetails != null) {
+            // Re-apply stream with updated audio track lock
+            val details = _uiState.value.streamDetails!!
+            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val currentQ = _uiState.value.selectedQuality
+            if (_uiState.value.audioOnlyMode || currentQ == null) {
+                startBestStream(details, audioOnly = _uiState.value.audioOnlyMode, seekPositionMs = pos)
+            } else {
+                prepareStreamOption(details, currentQ, pos)
+            }
         }
     }
 
     fun playVideo(video: VideoItem, audioOnly: Boolean = false, expand: Boolean = true) {
         loadJob?.cancel()
+        sponsorBlockHandler.clear()
         _uiState.update {
             it.copy(
                 currentVideo = video,
                 streamDetails = null,
                 selectedQuality = null,
                 audioOnlyMode = audioOnly,
+                dislikeCount = -1L,
+                sponsorSegments = emptyList(),
+                lastSkippedCategory = null,
+                isOfflinePlayback = false,
                 isLoading = true,
                 isExpanded = expand,
                 errorMessage = null,
@@ -146,6 +191,30 @@ class PlayerController(
         }
 
         loadJob = scope.launch {
+            // Record in local watch history unless Incognito is active
+            launch(Dispatchers.IO) {
+                libraryRepository.recordWatch(video, incognitoMode = currentSettings.incognitoMode)
+            }
+
+            // Fetch SponsorBlock segments in parallel
+            if (currentSettings.sponsorBlockEnabled) {
+                launch(Dispatchers.IO) {
+                    val segs = sponsorBlockClient.getSegments(video.id, currentSettings.sponsorBlockCategories)
+                    sponsorBlockHandler.setSegments(segs, currentSettings.sponsorBlockCategories)
+                    _uiState.update { it.copy(sponsorSegments = segs) }
+                }
+            }
+
+            // Fetch Return YouTube Dislike in parallel
+            if (currentSettings.showDislikes) {
+                launch(Dispatchers.IO) {
+                    val ryd = dislikeClient.getDislikes(video.id)
+                    if (ryd != null && ryd.dislikes >= 0) {
+                        _uiState.update { it.copy(dislikeCount = ryd.dislikes) }
+                    }
+                }
+            }
+
             val result = extractorService.getVideoDetails(video.id)
             result.onSuccess { details ->
                 _uiState.update {
@@ -156,8 +225,11 @@ class PlayerController(
                         errorMessage = null
                     )
                 }
+                launch(Dispatchers.IO) {
+                    libraryRepository.recordWatch(details.video, incognitoMode = currentSettings.incognitoMode)
+                }
                 startBestStream(details, audioOnly = audioOnly, seekPositionMs = 0L)
-                // Prefetch next related video's metadata in background
+                // Prefetch next related video's metadata
                 details.relatedVideos.firstOrNull()?.let { nextVideo ->
                     launch(Dispatchers.IO) {
                         extractorService.prefetchVideo(nextVideo.id)
@@ -172,6 +244,34 @@ class PlayerController(
                 }
             }
         }
+    }
+
+    fun playLocalFile(video: VideoItem, filePath: String, audioOnly: Boolean) {
+        loadJob?.cancel()
+        sponsorBlockHandler.clear()
+        val file = File(filePath)
+        if (!file.exists()) {
+            _uiState.update { it.copy(errorMessage = "Downloaded file not found") }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                currentVideo = video,
+                streamDetails = null,
+                selectedQuality = null,
+                audioOnlyMode = audioOnly,
+                isOfflinePlayback = true,
+                isLoading = false,
+                isExpanded = true,
+                errorMessage = null,
+                positionMs = 0L
+            )
+        }
+        val mediaItem = buildMediaItem(Uri.fromFile(file), video)
+        val source = ProgressiveMediaSource.Factory(defaultDataSourceFactory).createMediaSource(mediaItem)
+        exoPlayer.setMediaSource(source, 0L)
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
     }
 
     fun retryCurrent() {
@@ -194,7 +294,6 @@ class PlayerController(
         val details = _uiState.value.streamDetails ?: return
         val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
         if (option == null) {
-            // Audio-only mode
             _uiState.update { it.copy(audioOnlyMode = true, selectedQuality = null) }
             startBestStream(details, audioOnly = true, seekPositionMs = pos)
         } else {
@@ -203,12 +302,42 @@ class PlayerController(
         }
     }
 
+    fun undoSponsorSkip() {
+        val prevPos = sponsorBlockHandler.undoLastSkip() ?: return
+        skipToastJob?.cancel()
+        _uiState.update { it.copy(lastSkippedCategory = null) }
+        seekTo(prevPos)
+    }
+
+    private fun showSkipToast(category: String) {
+        skipToastJob?.cancel()
+        _uiState.update { it.copy(lastSkippedCategory = category) }
+        skipToastJob = scope.launch {
+            delay(4500L)
+            _uiState.update { it.copy(lastSkippedCategory = null) }
+        }
+    }
+
+    private fun buildMediaItem(uri: Uri, video: VideoItem): MediaItem {
+        val metadata = MediaMetadata.Builder()
+            .setTitle(video.title)
+            .setArtist(video.channelName)
+            .setArtworkUri(Uri.parse(video.thumbnailUrl))
+            .build()
+        return MediaItem.Builder()
+            .setUri(uri)
+            .setMediaId(video.id)
+            .setMediaMetadata(metadata)
+            .build()
+    }
+
     private fun startBestStream(details: VideoStreamDetails, audioOnly: Boolean, seekPositionMs: Long) {
+        val preferOriginal = currentSettings.originalAudioLock
         if (audioOnly) {
-            val audio = details.bestAudioStream(preferOriginalAudio)
+            val audio = details.bestAudioStream(preferOriginal)
             if (audio != null) {
-                val mediaSource = ProgressiveMediaSource.Factory(dataSourceFactory)
-                    .createMediaSource(MediaItem.fromUri(audio.url))
+                val mediaSource = ProgressiveMediaSource.Factory(okHttpDataSourceFactory)
+                    .createMediaSource(buildMediaItem(Uri.parse(audio.url), details.video))
                 exoPlayer.setMediaSource(mediaSource, seekPositionMs)
                 exoPlayer.prepare()
                 exoPlayer.playWhenReady = true
@@ -217,19 +346,19 @@ class PlayerController(
         }
 
         if (details.video.isLive && !details.hlsUrl.isNullOrBlank()) {
-            exoPlayer.setMediaItem(MediaItem.fromUri(details.hlsUrl))
+            exoPlayer.setMediaItem(buildMediaItem(Uri.parse(details.hlsUrl), details.video))
             exoPlayer.prepare()
             exoPlayer.playWhenReady = true
             return
         }
 
         val options = details.qualityOptions()
-        val chosen = options.firstOrNull { it.height <= preferredQualityHeight } ?: options.lastOrNull()
+        val chosen = options.firstOrNull { it.height <= currentSettings.defaultQualityHeight } ?: options.lastOrNull()
         if (chosen != null) {
             _uiState.update { it.copy(selectedQuality = chosen) }
             prepareStreamOption(details, chosen, seekPositionMs)
         } else if (!details.hlsUrl.isNullOrBlank()) {
-            exoPlayer.setMediaItem(MediaItem.fromUri(details.hlsUrl))
+            exoPlayer.setMediaItem(buildMediaItem(Uri.parse(details.hlsUrl), details.video))
             exoPlayer.prepare()
             exoPlayer.playWhenReady = true
         } else {
@@ -238,20 +367,20 @@ class PlayerController(
     }
 
     private fun prepareStreamOption(details: VideoStreamDetails, option: StreamOption, seekPositionMs: Long) {
-        val progressiveFactory = ProgressiveMediaSource.Factory(dataSourceFactory)
+        val progressiveFactory = ProgressiveMediaSource.Factory(okHttpDataSourceFactory)
         if (option.isVideoOnly) {
-            val audio = details.bestAudioStream(preferOriginalAudio)
+            val audio = details.bestAudioStream(currentSettings.originalAudioLock)
             if (audio != null) {
-                val videoSource = progressiveFactory.createMediaSource(MediaItem.fromUri(option.url))
+                val videoSource = progressiveFactory.createMediaSource(buildMediaItem(Uri.parse(option.url), details.video))
                 val audioSource = progressiveFactory.createMediaSource(MediaItem.fromUri(audio.url))
                 val merged = MergingMediaSource(videoSource, audioSource)
                 exoPlayer.setMediaSource(merged, seekPositionMs)
             } else {
-                val videoSource = progressiveFactory.createMediaSource(MediaItem.fromUri(option.url))
+                val videoSource = progressiveFactory.createMediaSource(buildMediaItem(Uri.parse(option.url), details.video))
                 exoPlayer.setMediaSource(videoSource, seekPositionMs)
             }
         } else {
-            val mediaSource = progressiveFactory.createMediaSource(MediaItem.fromUri(option.url))
+            val mediaSource = progressiveFactory.createMediaSource(buildMediaItem(Uri.parse(option.url), details.video))
             exoPlayer.setMediaSource(mediaSource, seekPositionMs)
         }
         exoPlayer.prepare()
@@ -292,14 +421,17 @@ class PlayerController(
 
     fun closePlayer() {
         loadJob?.cancel()
+        skipToastJob?.cancel()
+        sponsorBlockHandler.clear()
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
-        _uiState.value = PlayerUiState()
+        _uiState.value = PlayerUiState(originalAudioLocked = currentSettings.originalAudioLock)
     }
 
     fun release() {
         progressJob?.cancel()
         loadJob?.cancel()
+        skipToastJob?.cancel()
         exoPlayer.release()
     }
 }

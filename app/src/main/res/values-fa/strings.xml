@@ -73,4 +73,23 @@
     <string name="language_system">پیش‌فرض سیستم</string>
     <string name="language_en">English</string>
     <string name="language_fa">فارسی</string>
+
+    <!-- Phase 2: Channels, Subscriptions, Import, Library -->
+    <string name="import_subscriptions">ورود اشتراک‌ها (Takeout / CSV / JSON)</string>
+    <string name="imported_count">%1$d کانال وارد شد</string>
+    <string name="import_failed">کانال معتبری در فایل یافت نشد</string>
+    <string name="clear_history">پاک کردن تاریخچه</string>
+    <string name="history_empty">تاریخچه تماشا خالی است</string>
+    <string name="playlists_empty">هنوز فهرست پخشی نساخته‌اید</string>
+    <string name="create_playlist">فهرست پخش جدید</string>
+    <string name="playlist_name_hint">نام فهرست پخش</string>
+    <string name="added_to_playlist">به «%1$s» اضافه شد</string>
+    <string name="channel_videos">ویدیوها</string>
+    <string name="brightness_label">روشنایی %1$d%%</string>
+    <string name="volume_label">صدا %1$d%%</string>
+    <string name="seek_forward">+۱۰ ثانیه</string>
+    <string name="seek_backward">-۱۰ ثانیه</string>
+    <string name="sponsorblock_title">اسپانسر‌بلاک (SponsorBlock)</string>
+    <string name="original_audio_lock_title">قفل روی صدای اصلی</string>
+    <string name="original_audio_lock_desc">جلوگیری از پخش دوبله خودکار یوتیوب</string>
 </resources>

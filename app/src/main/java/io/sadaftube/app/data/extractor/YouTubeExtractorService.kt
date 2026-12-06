@@ -9,7 +9,9 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.channel.ChannelInfo
 import org.schabi.newpipe.extractor.channel.ChannelInfoItem
+import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
@@ -24,6 +26,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 data class SearchResponse(
     val videos: List<VideoItem>,
     val channels: List<ChannelItem>
+)
+
+data class ChannelDetails(
+    val channel: ChannelItem,
+    val videos: List<VideoItem>
 )
 
 class YouTubeExtractorService(
@@ -118,6 +125,41 @@ class YouTubeExtractorService(
         getVideoDetails(videoId)
     }
 
+    suspend fun getChannelDetails(channelUrlOrId: String): Result<ChannelDetails> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = if (channelUrlOrId.startsWith("http")) {
+                channelUrlOrId
+            } else {
+                "https://www.youtube.com/channel/$channelUrlOrId"
+            }
+            val info = ChannelInfo.getInfo(ServiceList.YouTube, url)
+            val channelItem = ChannelItem(
+                id = extractChannelId(info.url) ?: info.id,
+                name = info.name ?: "",
+                url = info.url ?: url,
+                avatarUrl = info.avatars.maxByOrNull { it.width }?.url,
+                bannerUrl = info.banners.maxByOrNull { it.width }?.url,
+                subscriberCount = info.subscriberCount,
+                description = info.description ?: ""
+            )
+            val videosTab = info.tabs.firstOrNull { tab ->
+                tab.contentFilters.any { it.equals("videos", ignoreCase = true) }
+            } ?: info.tabs.firstOrNull()
+
+            val videos = if (videosTab != null) {
+                runCatching {
+                    val tabInfo = ChannelTabInfo.getInfo(ServiceList.YouTube, videosTab)
+                    tabInfo.relatedItems
+                        .filterIsInstance<StreamInfoItem>()
+                        .mapNotNull { it.toVideoItem() }
+                }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            ChannelDetails(channel = channelItem, videos = videos)
+        }
+    }
+
     fun clearCache() {
         streamCache.clear()
     }
@@ -144,9 +186,10 @@ class YouTubeExtractorService(
         val muxed = videoStreams
             .filter { !it.content.isNullOrBlank() }
             .mapIndexed { idx, s ->
+                val resLabel = s.getResolution().ifBlank { "${s.height}p" }
                 StreamOption(
-                    id = "muxed_${idx}_${s.resolution}",
-                    label = s.resolution.ifBlank { "${s.height}p" },
+                    id = "muxed_${idx}_$resLabel",
+                    label = resLabel,
                     height = s.height,
                     fps = s.fps,
                     bitrate = s.bitrate,

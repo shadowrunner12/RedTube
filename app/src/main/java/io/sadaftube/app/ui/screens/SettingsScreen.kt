@@ -39,6 +39,8 @@ fun SettingsScreen(
     onShowShortsChange: (Boolean) -> Unit,
     onShowMusicModeChange: (Boolean) -> Unit,
     onShowDislikesChange: (Boolean) -> Unit,
+    onSponsorBlockChange: (Boolean) -> Unit = {},
+    onOriginalAudioLockChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Scaffold(
@@ -122,6 +124,19 @@ fun SettingsScreen(
                 headlineContent = { Text("Return YouTube Dislike") },
                 trailingContent = {
                     Switch(checked = settings.showDislikes, onCheckedChange = onShowDislikesChange)
+                }
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.sponsorblock_title)) },
+                trailingContent = {
+                    Switch(checked = settings.sponsorBlockEnabled, onCheckedChange = onSponsorBlockChange)
+                }
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.original_audio_lock_title)) },
+                supportingContent = { Text(stringResource(R.string.original_audio_lock_desc)) },
+                trailingContent = {
+                    Switch(checked = settings.originalAudioLock, onCheckedChange = onOriginalAudioLockChange)
                 }
             )
         }

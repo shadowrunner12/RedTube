@@ -1,6 +1,7 @@
 package io.sadaftube.app
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -36,20 +37,23 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.core.os.LocaleListCompat
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import io.sadaftube.app.domain.model.AppSettings
 import io.sadaftube.app.domain.model.VideoItem
 import io.sadaftube.app.ui.components.FullPlayerOverlay
 import io.sadaftube.app.ui.components.MiniPlayerBar
+import io.sadaftube.app.ui.screens.ChannelScreen
 import io.sadaftube.app.ui.screens.HomeScreen
-import io.sadaftube.app.ui.screens.LibraryPlaceholderScreen
+import io.sadaftube.app.ui.screens.LibraryScreen
 import io.sadaftube.app.ui.screens.SearchScreen
 import io.sadaftube.app.ui.screens.SettingsScreen
 import io.sadaftube.app.ui.screens.ShortsPlaceholderScreen
-import io.sadaftube.app.ui.screens.SubscriptionsPlaceholderScreen
+import io.sadaftube.app.ui.screens.SubscriptionsScreen
 import io.sadaftube.app.ui.theme.SadafTubeTheme
 import kotlinx.coroutines.launch
 
@@ -60,6 +64,8 @@ private object Routes {
     const val LIBRARY = "library"
     const val SEARCH = "search"
     const val SETTINGS = "settings"
+    const val CHANNEL = "channel/{channelId}"
+    fun channelRoute(channelId: String) = "channel/${Uri.encode(channelId)}"
 }
 
 private data class BottomNavTab(
@@ -82,12 +88,8 @@ class MainActivity : AppCompatActivity() {
             val settings by appContainer.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
             val playerState by appContainer.playerController.uiState.collectAsState()
 
-            LaunchedEffect(settings.originalAudioLock, settings.defaultQualityHeight, settings.defaultPlaybackSpeed) {
-                appContainer.playerController.updatePreferences(
-                    originalAudioLock = settings.originalAudioLock,
-                    defaultQualityHeight = settings.defaultQualityHeight,
-                    defaultSpeed = settings.defaultPlaybackSpeed
-                )
+            LaunchedEffect(settings) {
+                appContainer.playerController.updateSettings(settings)
             }
 
             SadafTubeTheme(
@@ -228,10 +230,22 @@ private fun SadafTubeRoot(
                     ShortsPlaceholderScreen()
                 }
                 composable(Routes.SUBSCRIPTIONS) {
-                    SubscriptionsPlaceholderScreen()
+                    SubscriptionsScreen(
+                        libraryRepository = container.libraryRepository,
+                        rssFeedFetcher = container.rssFeedFetcher,
+                        onChannelClick = { chId -> navController.navigate(Routes.channelRoute(chId)) },
+                        onVideoClick = { video ->
+                            container.playerController.playVideo(video, audioOnly = settings.musicModeActive)
+                        }
+                    )
                 }
                 composable(Routes.LIBRARY) {
-                    LibraryPlaceholderScreen()
+                    LibraryScreen(
+                        libraryRepository = container.libraryRepository,
+                        onVideoClick = { video ->
+                            container.playerController.playVideo(video, audioOnly = settings.musicModeActive)
+                        }
+                    )
                 }
                 composable(Routes.SEARCH) {
                     SearchScreen(
@@ -240,10 +254,23 @@ private fun SadafTubeRoot(
                         onBack = { navController.popBackStack() },
                         onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                         onVideoClick = { video ->
-                            container.playerController.playVideo(
-                                video = video,
-                                audioOnly = settings.musicModeActive
-                            )
+                            container.playerController.playVideo(video, audioOnly = settings.musicModeActive)
+                        }
+                    )
+                }
+                composable(
+                    route = Routes.CHANNEL,
+                    arguments = listOf(navArgument("channelId") { type = NavType.StringType })
+                ) { entry ->
+                    val chId = Uri.decode(entry.arguments?.getString("channelId").orEmpty())
+                    ChannelScreen(
+                        channelIdOrUrl = chId,
+                        extractorService = container.extractorService,
+                        libraryRepository = container.libraryRepository,
+                        onBack = { navController.popBackStack() },
+                        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                        onVideoClick = { video ->
+                            container.playerController.playVideo(video, audioOnly = settings.musicModeActive)
                         }
                     )
                 }
@@ -259,7 +286,9 @@ private fun SadafTubeRoot(
                         },
                         onShowShortsChange = { scope.launch { container.settingsRepository.setShowShorts(it) } },
                         onShowMusicModeChange = { scope.launch { container.settingsRepository.setShowMusicMode(it) } },
-                        onShowDislikesChange = { scope.launch { container.settingsRepository.setShowDislikes(it) } }
+                        onShowDislikesChange = { scope.launch { container.settingsRepository.setShowDislikes(it) } },
+                        onSponsorBlockChange = { scope.launch { container.settingsRepository.setSponsorBlockEnabled(it) } },
+                        onOriginalAudioLockChange = { scope.launch { container.settingsRepository.setOriginalAudioLock(it) } }
                     )
                 }
             }
@@ -272,11 +301,19 @@ private fun SadafTubeRoot(
         ) {
             FullPlayerOverlay(
                 state = playerState,
+                settings = settings,
                 exoPlayer = container.playerController.exoPlayer,
+                libraryRepository = container.libraryRepository,
                 onMinimize = { container.playerController.minimizePlayer() },
                 onToggleFullscreen = { container.playerController.toggleFullscreen() },
                 onSelectQuality = { container.playerController.selectQuality(it) },
                 onSelectSpeed = { container.playerController.setPlaybackSpeed(it) },
+                onSeekBy = { delta -> container.playerController.seekBy(delta) },
+                onToggleOriginalAudio = { locked ->
+                    scope.launch { container.settingsRepository.setOriginalAudioLock(locked) }
+                },
+                onUndoSponsorSkip = { container.playerController.undoSponsorSkip() },
+                onChannelClick = { chId -> navController.navigate(Routes.channelRoute(chId)) },
                 onPlayRelated = { related ->
                     container.playerController.playVideo(related, audioOnly = settings.musicModeActive)
                 },

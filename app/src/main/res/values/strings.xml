@@ -73,4 +73,23 @@
     <string name="language_system">System Default</string>
     <string name="language_en">English</string>
     <string name="language_fa">فارسی (Persian)</string>
+
+    <!-- Phase 2: Channels, Subscriptions, Import, Library -->
+    <string name="import_subscriptions">Import (Takeout / CSV / JSON)</string>
+    <string name="imported_count">Imported %1$d channels</string>
+    <string name="import_failed">No valid channels found in file</string>
+    <string name="clear_history">Clear history</string>
+    <string name="history_empty">No watch history yet</string>
+    <string name="playlists_empty">No playlists yet</string>
+    <string name="create_playlist">New playlist</string>
+    <string name="playlist_name_hint">Playlist name</string>
+    <string name="added_to_playlist">Added to %1$s</string>
+    <string name="channel_videos">Videos</string>
+    <string name="brightness_label">Brightness %1$d%%</string>
+    <string name="volume_label">Volume %1$d%%</string>
+    <string name="seek_forward">+10s</string>
+    <string name="seek_backward">-10s</string>
+    <string name="sponsorblock_title">SponsorBlock</string>
+    <string name="original_audio_lock_title">Lock original audio track</string>
+    <string name="original_audio_lock_desc">Prevent YouTube auto-dubbing tracks</string>
 </resources>

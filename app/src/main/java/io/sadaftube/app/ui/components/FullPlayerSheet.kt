@@ -1,8 +1,19 @@
 package io.sadaftube.app.ui.components
 
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import android.widget.Toast
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,36 +29,53 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.ThumbDown
+import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,29 +85,58 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import io.sadaftube.app.R
+import io.sadaftube.app.data.repository.LibraryRepository
+import io.sadaftube.app.domain.model.AppSettings
+import io.sadaftube.app.domain.model.ChannelItem
 import io.sadaftube.app.domain.model.StreamOption
 import io.sadaftube.app.domain.model.VideoItem
 import io.sadaftube.app.player.PlayerUiState
 import io.sadaftube.app.ui.theme.BidiUtils
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FullPlayerOverlay(
     state: PlayerUiState,
+    settings: AppSettings,
     exoPlayer: ExoPlayer,
+    libraryRepository: LibraryRepository,
     onMinimize: () -> Unit,
     onToggleFullscreen: () -> Unit,
+    onEnterPip: (() -> Unit)? = null,
     onSelectQuality: (StreamOption?) -> Unit,
     onSelectSpeed: (Float) -> Unit,
+    onSeekBy: (Long) -> Unit,
+    onToggleOriginalAudio: (Boolean) -> Unit,
+    onUndoSponsorSkip: () -> Unit,
+    onDownloadClick: ((VideoItem) -> Unit)? = null,
+    onChannelClick: (String) -> Unit,
     onPlayRelated: (VideoItem) -> Unit,
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val video = state.currentVideo ?: return
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var showQualitySheet by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
+    var showPlaylistSheet by remember { mutableStateOf(false) }
+    var gestureFeedback by remember { mutableStateOf<String?>(null) }
+
+    val isSubscribed by libraryRepository.observeIsSubscribed(video.channelId).collectAsState(initial = false)
+    val playlists by libraryRepository.observePlaylists().collectAsState(initial = emptyList())
+
+    fun showTransientGesture(label: String) {
+        gestureFeedback = label
+        scope.launch {
+            delay(900L)
+            if (gestureFeedback == label) gestureFeedback = null
+        }
+    }
 
     Surface(
         modifier = modifier.fillMaxSize(),
@@ -90,13 +147,68 @@ fun FullPlayerOverlay(
                 .fillMaxSize()
                 .then(if (!state.isFullscreen) Modifier.statusBarsPadding() else Modifier)
         ) {
-            // Video surface container
+            // Video surface + gestures container
             Box(
-                modifier = if (state.isFullscreen) {
-                    Modifier.fillMaxSize().background(Color.Black)
+                modifier = (if (state.isFullscreen) {
+                    Modifier.fillMaxSize()
                 } else {
-                    Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)
-                }
+                    Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                })
+                    .background(Color.Black)
+                    .pointerInput(video.id) {
+                        detectTapGestures(
+                            onDoubleTap = { offset ->
+                                val isRightHalf = offset.x >= size.width / 2f
+                                if (isRightHalf) {
+                                    onSeekBy(10_000L)
+                                    showTransientGesture(context.getString(R.string.seek_forward))
+                                } else {
+                                    onSeekBy(-10_000L)
+                                    showTransientGesture(context.getString(R.string.seek_backward))
+                                }
+                            }
+                        )
+                    }
+                    .pointerInput(video.id) {
+                        var dragX = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { offset -> dragX = offset.x },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                val deltaFraction = -dragAmount / size.height.coerceAtLeast(1)
+                                if (dragX < size.width / 2f) {
+                                    // Left half -> Brightness
+                                    val activity = context as? Activity
+                                    val window = activity?.window
+                                    if (window != null) {
+                                        val lp = window.attributes
+                                        val current = if (lp.screenBrightness < 0f) 0.5f else lp.screenBrightness
+                                        val next = (current + deltaFraction).coerceIn(0.05f, 1.0f)
+                                        lp.screenBrightness = next
+                                        window.attributes = lp
+                                        showTransientGesture(
+                                            context.getString(R.string.brightness_label, (next * 100).toInt())
+                                        )
+                                    }
+                                } else {
+                                    // Right half -> Media Volume
+                                    val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                                    if (am != null) {
+                                        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                        val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                        val step = if (deltaFraction > 0.03f) 1 else if (deltaFraction < -0.03f) -1 else 0
+                                        if (step != 0) {
+                                            val nextVol = (curVol + step).coerceIn(0, maxVol)
+                                            am.setStreamVolume(AudioManager.STREAM_MUSIC, nextVol, 0)
+                                            showTransientGesture(
+                                                context.getString(R.string.volume_label, (nextVol * 100 / maxVol))
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                    }
             ) {
                 if (state.audioOnlyMode) {
                     AsyncImage(
@@ -145,7 +257,7 @@ fun FullPlayerOverlay(
                     )
                 }
 
-                // Top overlay controls (Minimize + Fullscreen)
+                // Top overlay controls (Minimize + PiP + Fullscreen)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -160,12 +272,70 @@ fun FullPlayerOverlay(
                             tint = Color.White
                         )
                     }
-                    IconButton(onClick = onToggleFullscreen) {
-                        Icon(
-                            imageVector = if (state.isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                            contentDescription = stringResource(R.string.fullscreen),
-                            tint = Color.White
-                        )
+                    Row {
+                        if (onEnterPip != null) {
+                            IconButton(onClick = onEnterPip) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PictureInPictureAlt,
+                                    contentDescription = stringResource(R.string.pip),
+                                    tint = Color.White
+                                )
+                            }
+                        }
+                        IconButton(onClick = onToggleFullscreen) {
+                            Icon(
+                                imageVector = if (state.isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                contentDescription = stringResource(R.string.fullscreen),
+                                tint = Color.White
+                            )
+                        }
+                    }
+                }
+
+                // Gesture feedback HUD
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = gestureFeedback != null,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
+                    Text(
+                        text = gestureFeedback.orEmpty(),
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color.Black.copy(alpha = 0.72f))
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
+
+                // SponsorBlock skipped pill + Undo
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = state.lastSkippedCategory != null,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = Color.Black.copy(alpha = 0.82f)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 2.dp, bottom = 2.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.sponsor_skipped, state.lastSkippedCategory.orEmpty()),
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                            TextButton(onClick = onUndoSponsorSkip) {
+                                Text(stringResource(R.string.undo), color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
                     }
                 }
 
@@ -178,7 +348,7 @@ fun FullPlayerOverlay(
             }
 
             if (!state.isFullscreen) {
-                if (state.errorMessage != null && state.streamDetails == null) {
+                if (state.errorMessage != null && state.streamDetails == null && !state.isOfflinePlayback) {
                     ExtractorErrorState(
                         errorDetail = state.errorMessage,
                         onRetry = onRetry,
@@ -186,9 +356,7 @@ fun FullPlayerOverlay(
                         modifier = Modifier.weight(1f)
                     )
                 } else {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f)
-                    ) {
+                    LazyColumn(modifier = Modifier.weight(1f)) {
                         item(key = "header") {
                             Column(modifier = Modifier.padding(16.dp)) {
                                 Text(
@@ -215,45 +383,107 @@ fun FullPlayerOverlay(
 
                                 Spacer(modifier = Modifier.height(12.dp))
 
-                                // Channel row
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (!video.channelAvatarUrl.isNullOrBlank()) {
-                                        AsyncImage(
-                                            model = video.channelAvatarUrl,
-                                            contentDescription = video.channelName,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                        )
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = BidiUtils.isolate(video.channelName),
-                                            style = MaterialTheme.typography.titleSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        val subCount = state.streamDetails?.subscriberCount ?: -1L
-                                        if (subCount >= 0) {
-                                            Text(
-                                                text = stringResource(
-                                                    R.string.subscribers_format,
-                                                    BidiUtils.formatCount(subCount)
-                                                ),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                // Channel row + Subscribe button
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable(enabled = video.channelId.isNotBlank()) {
+                                                onMinimize()
+                                                onChannelClick(video.channelId)
+                                            }
+                                    ) {
+                                        if (!video.channelAvatarUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = video.channelAvatarUrl,
+                                                contentDescription = video.channelName,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(40.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.surfaceVariant)
                                             )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                        }
+                                        Column {
+                                            Text(
+                                                text = BidiUtils.isolate(video.channelName),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val subCount = state.streamDetails?.subscriberCount ?: -1L
+                                            if (subCount >= 0) {
+                                                Text(
+                                                    text = stringResource(
+                                                        R.string.subscribers_format,
+                                                        BidiUtils.formatCount(subCount)
+                                                    ),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (video.channelId.isNotBlank()) {
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        if (isSubscribed) {
+                                            OutlinedButton(onClick = {
+                                                scope.launch { libraryRepository.unsubscribe(video.channelId) }
+                                            }) {
+                                                Text(stringResource(R.string.subscribed))
+                                            }
+                                        } else {
+                                            Button(onClick = {
+                                                scope.launch {
+                                                    libraryRepository.subscribe(
+                                                        ChannelItem(
+                                                            id = video.channelId,
+                                                            name = video.channelName,
+                                                            url = video.channelUrl,
+                                                            avatarUrl = video.channelAvatarUrl,
+                                                            subscriberCount = state.streamDetails?.subscriberCount ?: -1L
+                                                        )
+                                                    )
+                                                }
+                                            }) {
+                                                Text(stringResource(R.string.subscribe))
+                                            }
                                         }
                                     }
                                 }
 
                                 Spacer(modifier = Modifier.height(12.dp))
 
-                                // Quick player controls row: Quality + Speed
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                // Action bar (Likes/Dislikes, Quality, Speed, Original Audio, Save, Download, Share)
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                                ) {
+                                    val likes = state.streamDetails?.likeCount ?: -1L
+                                    if (likes >= 0) {
+                                        AssistChip(
+                                            onClick = {},
+                                            label = { Text(BidiUtils.formatCount(likes)) },
+                                            leadingIcon = {
+                                                Icon(Icons.Rounded.ThumbUp, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            }
+                                        )
+                                    }
+                                    if (settings.showDislikes && state.dislikeCount >= 0) {
+                                        AssistChip(
+                                            onClick = {},
+                                            label = { Text(BidiUtils.formatCount(state.dislikeCount)) },
+                                            leadingIcon = {
+                                                Icon(Icons.Rounded.ThumbDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            }
+                                        )
+                                    }
                                     AssistChip(
                                         onClick = { showQualitySheet = true },
                                         label = {
@@ -265,22 +495,51 @@ fun FullPlayerOverlay(
                                             Text(label)
                                         },
                                         leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.HighQuality,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                            Icon(Icons.Rounded.HighQuality, contentDescription = null, modifier = Modifier.size(16.dp))
                                         }
                                     )
                                     AssistChip(
                                         onClick = { showSpeedSheet = true },
                                         label = { Text(BidiUtils.ltr("${state.playbackSpeed}x")) },
                                         leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Speed,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                            Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        }
+                                    )
+                                    FilterChip(
+                                        selected = state.originalAudioLocked,
+                                        onClick = { onToggleOriginalAudio(!state.originalAudioLocked) },
+                                        label = { Text(stringResource(R.string.original_audio)) },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        }
+                                    )
+                                    AssistChip(
+                                        onClick = { showPlaylistSheet = true },
+                                        label = { Text(stringResource(R.string.add_to_playlist)) },
+                                        leadingIcon = {
+                                            Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        }
+                                    )
+                                    if (onDownloadClick != null && !state.isOfflinePlayback) {
+                                        AssistChip(
+                                            onClick = { onDownloadClick(video) },
+                                            label = { Text(stringResource(R.string.download)) },
+                                            leadingIcon = {
+                                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            }
+                                        )
+                                    }
+                                    AssistChip(
+                                        onClick = {
+                                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, video.watchUrl)
+                                            }
+                                            context.startActivity(Intent.createChooser(sendIntent, null))
+                                        },
+                                        label = { Text(stringResource(R.string.share)) },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                                         }
                                     )
                                 }
@@ -348,7 +607,7 @@ fun FullPlayerOverlay(
     }
 
     if (showSpeedSheet) {
-        val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f)
+        val speeds = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f)
         ModalBottomSheet(onDismissRequest = { showSpeedSheet = false }) {
             Text(
                 text = stringResource(R.string.speed),
@@ -366,6 +625,39 @@ fun FullPlayerOverlay(
                         showSpeedSheet = false
                     }
                 )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+
+    if (showPlaylistSheet) {
+        ModalBottomSheet(onDismissRequest = { showPlaylistSheet = false }) {
+            Text(
+                text = stringResource(R.string.add_to_playlist),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+            )
+            if (playlists.isEmpty()) {
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.playlists_empty)) }
+                )
+            } else {
+                playlists.forEach { pl ->
+                    ListItem(
+                        headlineContent = { Text(BidiUtils.isolate(pl.name)) },
+                        modifier = Modifier.clickable {
+                            scope.launch {
+                                libraryRepository.addToPlaylist(pl.id, video)
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.added_to_playlist, pl.name),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                            showPlaylistSheet = false
+                        }
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(16.dp))
         }

@@ -8,7 +8,12 @@ import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import io.sadaftube.app.data.extractor.YouTubeExtractorService
+import io.sadaftube.app.data.local.SadafDatabase
+import io.sadaftube.app.data.network.ReturnYouTubeDislikeClient
+import io.sadaftube.app.data.network.RssFeedFetcher
+import io.sadaftube.app.data.network.SponsorBlockClient
 import io.sadaftube.app.data.preferences.SettingsRepository
+import io.sadaftube.app.data.repository.LibraryRepository
 import io.sadaftube.app.player.PlayerController
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
@@ -24,6 +29,19 @@ class AppContainer(application: Application) {
             .build()
     }
 
+    val database: SadafDatabase by lazy {
+        SadafDatabase.create(application)
+    }
+
+    val libraryRepository: LibraryRepository by lazy {
+        LibraryRepository(
+            subscriptionDao = database.subscriptionDao(),
+            watchHistoryDao = database.watchHistoryDao(),
+            playlistDao = database.playlistDao(),
+            downloadDao = database.downloadDao()
+        )
+    }
+
     val settingsRepository: SettingsRepository by lazy {
         SettingsRepository(application)
     }
@@ -32,8 +50,27 @@ class AppContainer(application: Application) {
         YouTubeExtractorService(okHttpClient)
     }
 
+    val rssFeedFetcher: RssFeedFetcher by lazy {
+        RssFeedFetcher(okHttpClient)
+    }
+
+    val sponsorBlockClient: SponsorBlockClient by lazy {
+        SponsorBlockClient(okHttpClient)
+    }
+
+    val dislikeClient: ReturnYouTubeDislikeClient by lazy {
+        ReturnYouTubeDislikeClient(okHttpClient)
+    }
+
     val playerController: PlayerController by lazy {
-        PlayerController(application, okHttpClient, extractorService)
+        PlayerController(
+            context = application,
+            okHttpClient = okHttpClient,
+            extractorService = extractorService,
+            sponsorBlockClient = sponsorBlockClient,
+            dislikeClient = dislikeClient,
+            libraryRepository = libraryRepository
+        )
     }
 }
 
