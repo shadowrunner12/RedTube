@@ -1,0 +1,15 @@
+# ART Baseline Profile for SadafTube cold startup and main feed scrolling
+HSPLio/sadaftube/app/SadafTubeApp;->**(**)**
+HSPLio/sadaftube/app/AppContainer;->**(**)**
+HSPLio/sadaftube/app/MainActivity;->**(**)**
+HSPLio/sadaftube/app/MainActivityKt;->**(**)**
+HSPLio/sadaftube/app/ui/theme/ThemeKt;->**(**)**
+HSPLio/sadaftube/app/ui/theme/BidiUtils;->**(**)**
+HSPLio/sadaftube/app/ui/screens/HomeScreenKt;->**(**)**
+HSPLio/sadaftube/app/ui/components/VideoCardKt;->**(**)**
+HSPLio/sadaftube/app/data/preferences/SettingsRepository;->**(**)**
+HSPLio/sadaftube/app/data/extractor/YouTubeExtractorService;->**(**)**
+HSPLio/sadaftube/app/player/PlayerController;->**(**)**
+Lio/sadaftube/app/domain/model/VideoItem;
+Lio/sadaftube/app/domain/model/AppSettings;
+Lio/sadaftube/app/domain/model/ThemeMode;

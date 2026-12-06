@@ -308,6 +308,10 @@ private fun SadafTubeRoot(
             NavHost(
                 navController = navController,
                 startDestination = Routes.HOME,
+                enterTransition = { fadeIn(androidx.compose.animation.core.tween(180)) },
+                exitTransition = { fadeOut(androidx.compose.animation.core.tween(140)) },
+                popEnterTransition = { fadeIn(androidx.compose.animation.core.tween(180)) },
+                popExitTransition = { fadeOut(androidx.compose.animation.core.tween(140)) },
                 modifier = Modifier.padding(innerPadding)
             ) {
                 composable(Routes.HOME) {
@@ -415,7 +419,11 @@ private fun SadafTubeRoot(
                         onShowMusicModeChange = { scope.launch { container.settingsRepository.setShowMusicMode(it) } },
                         onShowDislikesChange = { scope.launch { container.settingsRepository.setShowDislikes(it) } },
                         onSponsorBlockChange = { scope.launch { container.settingsRepository.setSponsorBlockEnabled(it) } },
+                        onSponsorBlockCategoriesChange = { scope.launch { container.settingsRepository.setSponsorBlockCategories(it) } },
                         onOriginalAudioLockChange = { scope.launch { container.settingsRepository.setOriginalAudioLock(it) } },
+                        onDefaultQualityChange = { scope.launch { container.settingsRepository.setDefaultQualityHeight(it) } },
+                        onDefaultSpeedChange = { scope.launch { container.settingsRepository.setDefaultPlaybackSpeed(it) } },
+                        onClearStreamCache = { container.extractorService.clearCache() },
                         isSignedIn = session != null,
                         onSignInClick = { navController.navigate(Routes.SIGN_IN) },
                         onSignOutClick = {

@@ -1,0 +1,30 @@
+# Architectural & Engineering Decisions
+
+## 1. Extractor: NewPipeExtractor (`v0.25.2`)
+- **Decision**: Use `com.github.TeamNewPipe:NewPipeExtractor` over JitPack with a clean `OkHttpDownloader` and an in-memory LRU cache (20-minute TTL).
+- **Rationale**: NewPipeExtractor is the most actively maintained JVM YouTube extractor (covering streams, adaptive audio tracks with `AudioTrackType.ORIGINAL`, Shorts, Music search, and channels). Because it is GPL-3.0, SadafTube is licensed under GPL-3.0.
+- **Maintenance risk**: YouTube frequently changes page structures and signature/poToken checks. We surface a friendly retry UI and an in-app "Update extractor / Report issue" link + cache-clear button in Settings.
+
+## 2. Dependency Injection: Lightweight Manual `AppContainer`
+- **Decision**: Use a lazy `AppContainer` in `SadafTubeApp` instead of Hilt/Dagger.
+- **Rationale**: Eliminates annotation processing overhead on startup, reduces APK size, keeps cold start fast (<1s target), and keeps the dependency graph transparent and trivial to test.
+
+## 3. Session Encryption: Android Keystore AES-256-GCM
+- **Decision**: Implement `EncryptedSessionStore` directly with `AndroidKeyStore` (`AES/GCM/NoPadding`, 256-bit key) storing ciphertext in `noBackupFilesDir/session.enc`.
+- **Rationale**: Avoids deprecated `androidx.security:security-crypto`, adds zero extra dependencies, guarantees cloud backup exclusion, and enables deterministic key + file + WebView cookie/storage deletion on sign-out.
+
+## 4. Isolated Login WebView
+- **Decision**: Use `WebView` solely in `GoogleSignInScreen`, with **zero** `@JavascriptInterface` bridges, HTTPS-only allowlisted Google/YouTube hosts, disabled file/content access, and immediate destruction once `SAPISID` is captured.
+- **Rationale**: Minimizes attack surface while still supporting Google's standard authentication flow.
+
+## 5. Offline Storage Without Storage Permissions
+- **Decision**: Save offline downloads via WorkManager (`FOREGROUND_SERVICE_DATA_SYNC`) into app-specific external directories (`getExternalFilesDir(DIRECTORY_MOVIES / DIRECTORY_MUSIC)`).
+- **Rationale**: Requires zero `READ_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE` / `READ_MEDIA_*` permissions on API 26–35 and keeps downloaded media cleanly managed by the app.
+
+## 6. Persian (Farsi) Typography & Mixed RTL/LTR BiDi
+- **Decision**: Bundle Vazirmatn (Regular, Medium, Bold — ~364 KB total) and wrap dynamic YouTube titles/channel names in Unicode First-Strong Isolates (`\u2068...\u2069`) and timestamps/resolutions in LTR Isolates (`\u2066...\u2069`).
+- **Rationale**: Prevents scrambled punctuation, inverted durations (`12:34`), and broken mixed Persian/English titles in RTL layouts.
+
+## 7. Reproducible & Optimized Release Builds
+- **Decision**: Enable R8 minification, resource shrinking, `dependenciesInfo { includeInApk = false }`, `resourceConfigurations += listOf("en", "fa")`, and ship `baseline-prof.txt` with `profileinstaller`.
+- **Rationale**: Minimizes APK size, improves AOT cold startup performance, and avoids embedding Play Store signing metadata blocks that hurt build reproducibility.

@@ -108,4 +108,17 @@
     <string name="sign_out_wipe">Sign out &amp; wipe session</string>
     <string name="signed_out_toast">Signed out and session wiped</string>
     <string name="sign_in_risk_notice">Note: Signing in on a third-party client carries a small account risk under YouTube ToS. Using a secondary account or Guest mode is recommended. Session cookies are stored encrypted via Android Keystore.</string>
+
+    <!-- Phase 5: Polish, Settings, Diagnostics -->
+    <string name="playback_section">Playback</string>
+    <string name="features_section">Features</string>
+    <string name="default_quality">Default video quality</string>
+    <string name="default_speed">Default playback speed</string>
+    <string name="sponsorblock_categories">SponsorBlock categories</string>
+    <string name="diagnostics_section">Extractor &amp; About</string>
+    <string name="extractor_version_label">NewPipeExtractor v0.25.2</string>
+    <string name="extractor_update_desc">YouTube changes frequently. Clear cache or check upstream extractor updates if playback breaks.</string>
+    <string name="clear_stream_cache">Clear stream URL cache</string>
+    <string name="cache_cleared">Stream cache cleared</string>
+    <string name="open_source_licenses">Open-source licenses</string>
 </resources>

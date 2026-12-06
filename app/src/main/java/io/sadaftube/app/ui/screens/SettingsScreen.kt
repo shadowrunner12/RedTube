@@ -1,15 +1,23 @@
 package io.sadaftube.app.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.widget.Toast
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -19,16 +27,23 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.sadaftube.app.R
 import io.sadaftube.app.domain.model.AppSettings
 import io.sadaftube.app.domain.model.ThemeMode
+import io.sadaftube.app.ui.theme.BidiUtils
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
@@ -40,12 +55,19 @@ fun SettingsScreen(
     onShowMusicModeChange: (Boolean) -> Unit,
     onShowDislikesChange: (Boolean) -> Unit,
     onSponsorBlockChange: (Boolean) -> Unit = {},
+    onSponsorBlockCategoriesChange: (Set<String>) -> Unit = {},
     onOriginalAudioLockChange: (Boolean) -> Unit = {},
+    onDefaultQualityChange: (Int) -> Unit = {},
+    onDefaultSpeedChange: (Float) -> Unit = {},
+    onClearStreamCache: () -> Unit = {},
     isSignedIn: Boolean = false,
     onSignInClick: () -> Unit = {},
     onSignOutClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    var showLicensesDialog by remember { mutableStateOf(false) }
+
     Scaffold(
         modifier = modifier,
         topBar = {
@@ -128,6 +150,7 @@ fun SettingsScreen(
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
+            SectionHeader(stringResource(R.string.features_section))
             ListItem(
                 headlineContent = { Text(stringResource(R.string.nav_shorts)) },
                 trailingContent = {
@@ -152,6 +175,33 @@ fun SettingsScreen(
                     Switch(checked = settings.sponsorBlockEnabled, onCheckedChange = onSponsorBlockChange)
                 }
             )
+            if (settings.sponsorBlockEnabled) {
+                val allCategories = listOf("sponsor", "selfpromo", "interaction", "intro", "outro")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    allCategories.forEach { cat ->
+                        val selected = cat in settings.sponsorBlockCategories
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                val next = if (selected) {
+                                    settings.sponsorBlockCategories - cat
+                                } else {
+                                    settings.sponsorBlockCategories + cat
+                                }
+                                onSponsorBlockCategoriesChange(next)
+                            },
+                            label = { Text(cat) }
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+            SectionHeader(stringResource(R.string.playback_section))
             ListItem(
                 headlineContent = { Text(stringResource(R.string.original_audio_lock_title)) },
                 supportingContent = { Text(stringResource(R.string.original_audio_lock_desc)) },
@@ -159,7 +209,99 @@ fun SettingsScreen(
                     Switch(checked = settings.originalAudioLock, onCheckedChange = onOriginalAudioLockChange)
                 }
             )
+
+            Text(
+                text = stringResource(R.string.default_quality),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                listOf(360, 480, 720, 1080, 1440, 2160).forEach { h ->
+                    FilterChip(
+                        selected = settings.defaultQualityHeight == h,
+                        onClick = { onDefaultQualityChange(h) },
+                        label = { Text(BidiUtils.ltr("${h}p")) }
+                    )
+                }
+            }
+
+            Text(
+                text = stringResource(R.string.default_speed),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { spd ->
+                    FilterChip(
+                        selected = settings.defaultPlaybackSpeed == spd,
+                        onClick = { onDefaultSpeedChange(spd) },
+                        label = { Text(BidiUtils.ltr("${spd}x")) }
+                    )
+                }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+            SectionHeader(stringResource(R.string.diagnostics_section))
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.extractor_version_label)) },
+                supportingContent = { Text(stringResource(R.string.extractor_update_desc)) },
+                modifier = Modifier.clickable {
+                    runCatching {
+                        context.startActivity(
+                            Intent(
+                                Intent.ACTION_VIEW,
+                                Uri.parse("https://github.com/TeamNewPipe/NewPipeExtractor/releases")
+                            )
+                        )
+                    }
+                }
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.clear_stream_cache)) },
+                modifier = Modifier.clickable {
+                    onClearStreamCache()
+                    Toast.makeText(context, context.getString(R.string.cache_cleared), Toast.LENGTH_SHORT).show()
+                }
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.open_source_licenses)) },
+                supportingContent = { Text("GPL-3.0 • Apache-2.0 • SIL OFL-1.1") },
+                modifier = Modifier.clickable { showLicensesDialog = true }
+            )
         }
+    }
+
+    if (showLicensesDialog) {
+        AlertDialog(
+            onDismissRequest = { showLicensesDialog = false },
+            title = { Text(stringResource(R.string.open_source_licenses)) },
+            text = {
+                Text(
+                    text = """
+                        • SadafTube — GPL-3.0
+                        • NewPipeExtractor (v0.25.2) — GPL-3.0
+                        • AndroidX Compose, Media3, Room, DataStore, WorkManager, Navigation — Apache-2.0
+                        • OkHttp (4.12.0) — Apache-2.0
+                        • Coil 3 (3.1.0) — Apache-2.0
+                        • Kotlin & kotlinx.serialization / Coroutines — Apache-2.0
+                        • Vazirmatn Font (v33.003) — SIL OFL-1.1
+                    """.trimIndent(),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showLicensesDialog = false }) {
+                    Text(stringResource(R.string.close))
+                }
+            }
+        )
     }
 }
 

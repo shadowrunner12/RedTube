@@ -108,4 +108,17 @@
     <string name="sign_out_wipe">خروج و پاک‌سازی کامل نشست</string>
     <string name="signed_out_toast">خروج انجام شد و نشست پاک شد</string>
     <string name="sign_in_risk_notice">توجه: ورود به حساب گوگل در کلاینت غیررسمی ممکن است ریسک محدودیت حساب داشته باشد. استفاده از حساب فرعی یا حالت مهمان توصیه می‌شود. کوکی‌های نشست با Android Keystore رمزنگاری می‌شوند.</string>
+
+    <!-- Phase 5: Polish, Settings, Diagnostics -->
+    <string name="playback_section">پخش ویدیو</string>
+    <string name="features_section">ویژگی‌ها</string>
+    <string name="default_quality">کیفیت پیش‌فرض ویدیو</string>
+    <string name="default_speed">سرعت پیش‌فرض پخش</string>
+    <string name="sponsorblock_categories">دسته‌های اسپانسر‌بلاک</string>
+    <string name="diagnostics_section">استخراج‌کننده و درباره برنامه</string>
+    <string name="extractor_version_label">NewPipeExtractor v0.25.2</string>
+    <string name="extractor_update_desc">یوتیوب مرتب تغییر می‌کند. در صورت خطا، حافظه پنهان را پاک کنید یا نسخه جدید استخراج‌کننده را بررسی کنید.</string>
+    <string name="clear_stream_cache">پاک کردن کش آدرس‌های پخش</string>
+    <string name="cache_cleared">حافظه پنهان پاک شد</string>
+    <string name="open_source_licenses">مجوزهای متن‌باز</string>
 </resources>
