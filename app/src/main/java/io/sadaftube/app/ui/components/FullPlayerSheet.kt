@@ -129,6 +129,16 @@ fun FullPlayerOverlay(
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showPlaylistSheet by remember { mutableStateOf(false) }
     var gestureFeedback by remember { mutableStateOf<String?>(null) }
+    var useWebPlayer by remember(video.id) { mutableStateOf(false) }
+    var userForcedNative by remember(video.id) { mutableStateOf(false) }
+    var mobileWebMode by remember(video.id) { mutableStateOf(false) }
+
+    androidx.compose.runtime.LaunchedEffect(state.errorMessage, state.isOfflinePlayback, userForcedNative) {
+        if (state.errorMessage != null && !state.isOfflinePlayback && !userForcedNative) {
+            exoPlayer.pause()
+            useWebPlayer = true
+        }
+    }
 
     val isSubscribed by libraryRepository.observeIsSubscribed(video.channelId).collectAsState(initial = false)
     val playlists by libraryRepository.observePlaylists().collectAsState(initial = emptyList())
@@ -158,6 +168,8 @@ fun FullPlayerOverlay(
                     Modifier.fillMaxWidth().aspectRatio(16f / 9f)
                 })
                     .background(Color.Black)
+                    .then(
+                        if (useWebPlayer) Modifier else Modifier
                     .pointerInput(video.id, settings.doubleTapSeekSeconds) {
                         detectTapGestures(
                             onDoubleTap = { offset ->
@@ -213,8 +225,17 @@ fun FullPlayerOverlay(
                             }
                         )
                     }
+                    )
             ) {
-                if (state.audioOnlyMode) {
+                if (useWebPlayer && !state.isOfflinePlayback) {
+                    WebVideoPlayer(
+                        videoId = video.id,
+                        incognitoMode = settings.incognitoMode,
+                        mobileWebMode = mobileWebMode,
+                        keepScreenOn = settings.keepScreenOn,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (state.audioOnlyMode) {
                     AsyncImage(
                         model = video.thumbnailUrl,
                         contentDescription = video.title,
@@ -345,7 +366,7 @@ fun FullPlayerOverlay(
                     }
                 }
 
-                if (state.isLoading || state.isBuffering) {
+                if (!useWebPlayer && (state.isLoading || state.isBuffering)) {
                     CircularProgressIndicator(
                         color = Color.White,
                         modifier = Modifier.align(Alignment.Center)
@@ -354,7 +375,7 @@ fun FullPlayerOverlay(
             }
 
             if (!state.isFullscreen) {
-                if (state.errorMessage != null && !state.isOfflinePlayback) {
+                if (state.errorMessage != null && !state.isOfflinePlayback && !useWebPlayer) {
                     ExtractorErrorState(
                         errorDetail = state.errorMessage,
                         onRetry = onRetry,
@@ -497,6 +518,27 @@ fun FullPlayerOverlay(
                                             leadingIcon = {
                                                 Icon(Icons.Rounded.ThumbDown, contentDescription = null, modifier = Modifier.size(16.dp))
                                             }
+                                        )
+                                    }
+                                    FilterChip(
+                                        selected = useWebPlayer,
+                                        onClick = {
+                                            if (useWebPlayer) {
+                                                userForcedNative = true
+                                                useWebPlayer = false
+                                                onRetry()
+                                            } else {
+                                                exoPlayer.pause()
+                                                useWebPlayer = true
+                                            }
+                                        },
+                                        label = { Text(stringResource(R.string.web_player)) }
+                                    )
+                                    if (useWebPlayer) {
+                                        FilterChip(
+                                            selected = mobileWebMode,
+                                            onClick = { mobileWebMode = !mobileWebMode },
+                                            label = { Text(stringResource(R.string.mobile_web_player)) }
                                         )
                                     }
                                     AssistChip(

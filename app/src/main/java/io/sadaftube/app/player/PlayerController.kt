@@ -81,18 +81,27 @@ class PlayerController(
         .addInterceptor { chain ->
             val req = chain.request()
             val client = req.url.queryParameter("c")
+            val isGoogleVideo = req.url.host.endsWith("googlevideo.com")
             val ua = when {
-                req.url.host.endsWith("googlevideo.com") && client == "TVHTML5" ->
+                isGoogleVideo && client == "TVHTML5" ->
                     "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
-                req.url.host.endsWith("googlevideo.com") && client == "ANDROID_VR" ->
+                isGoogleVideo && client == "ANDROID_VR" ->
                     "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-                req.url.host.endsWith("googlevideo.com") && client == "ANDROID" ->
+                isGoogleVideo && client == "ANDROID" ->
                     "com.google.android.youtube/19.09.37 (Linux; U; Android 14) gzip"
-                req.url.host.endsWith("googlevideo.com") && client == "IOS" ->
+                isGoogleVideo && client == "IOS" ->
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+                isGoogleVideo && client == "WEB_SAFARI" ->
+                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15"
                 else -> null
             }
-            chain.proceed(if (ua != null) req.newBuilder().header("User-Agent", ua).build() else req)
+            val b = req.newBuilder()
+            if (ua != null) b.header("User-Agent", ua)
+            if (isGoogleVideo && (client == null || client.startsWith("WEB") || client == "MWEB" || client == "TVHTML5")) {
+                b.header("Origin", "https://www.youtube.com")
+                b.header("Referer", "https://www.youtube.com/")
+            }
+            chain.proceed(b.build())
         }
         .build()
     private val failedUrls = mutableSetOf<String>()

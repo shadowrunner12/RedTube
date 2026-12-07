@@ -153,4 +153,6 @@
     <string name="sleep_timer_off">خاموش</string>
     <string name="sleep_timer_minutes">%1$d دقیقه</string>
     <string name="likes_format">%1$s پسند</string>
+    <string name="web_player">پخش‌کننده وب</string>
+    <string name="mobile_web_player">نسخه موبایل</string>
 </resources>

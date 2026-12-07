@@ -34,3 +34,7 @@
 - Autoplay next video (off by default) and a sleep timer (15/30/60 min) in the speed sheet.
 - Related videos show view counts and (via Return YouTube Dislike, already an allowed endpoint) like counts.
 - Signed-in stream resolution probes each candidate client's stream URL (Range 0-1) and skips clients that return 403.
+
+## v1.0.10 additions (WebView fallback player)
+- Added sandboxed `WebVideoPlayer` (zero JS bridges, no cleartext, domain-restricted to YouTube/Google) as an automatic fallback when direct `googlevideo.com` streams fail with HTTP 403 due to PO Token / SABR enforcement, plus manual Web Player / Mobile Web toggles in the player action bar. Approved by user to ensure reliable playback without implementing anti-bot challenge bypasses.
+- Added `Origin`/`Referer` headers for web-client `googlevideo.com` requests and `WEB_SAFARI` HLS client in signed-in extraction.

@@ -503,6 +503,7 @@ class InnerTubeAccountClient(
 
             val clients = listOf(
                 Triple("ANDROID_VR", "1.60.19", "28"),
+                Triple("WEB_SAFARI", "1.0", "1"),
                 Triple("IOS", "20.10.4", "5"),
                 Triple("TVHTML5", TV_CLIENT_VERSION, "7"),
                 Triple("MWEB", MWEB_CLIENT_VERSION, "2"),
@@ -546,6 +547,8 @@ class InnerTubeAccountClient(
                     "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
                 } else if (clientName == "IOS") {
                     "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+                } else if (clientName == "WEB_SAFARI") {
+                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15"
                 } else {
                     OkHttpDownloader.USER_AGENT
                 }

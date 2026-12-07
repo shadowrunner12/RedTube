@@ -153,4 +153,6 @@
     <string name="sleep_timer_off">Off</string>
     <string name="sleep_timer_minutes">%1$d min</string>
     <string name="likes_format">%1$s likes</string>
+    <string name="web_player">Web Player</string>
+    <string name="mobile_web_player">Mobile Web</string>
 </resources>
