@@ -94,9 +94,13 @@ object YouTubePlaybackHttp {
                         val parts = rangeSpec.split("-", limit = 2)
                         val start = parts.getOrNull(0).orEmpty()
                         val end = parts.getOrNull(1).orEmpty()
-                        if (start.isNotEmpty() && end.isNotEmpty()) {
+                        if (start.isNotEmpty() && !(start == "0" && end.isEmpty())) {
                             val sep = if (targetUrl.contains("?")) "&" else "?"
-                            targetUrl += "${sep}range=$start-$end"
+                            targetUrl += if (end.isNotEmpty()) {
+                                "${sep}range=$start-$end"
+                            } else {
+                                "${sep}range=$start-"
+                            }
                             removeRangeHeader = true
                         }
                     }
@@ -129,10 +133,20 @@ object YouTubePlaybackHttp {
                     return b.build()
                 }
 
-                val response = chain.proceed(buildAttempt(usePost = true))
+                var response = chain.proceed(buildAttempt(usePost = true))
                 if (isVideoPlayback && req.method == "GET" && (response.code == 400 || response.code == 405)) {
                     response.close()
-                    return@addInterceptor chain.proceed(buildAttempt(usePost = false))
+                    response = chain.proceed(buildAttempt(usePost = false))
+                }
+                // Media3 OkHttpDataSource skips `dataSpec.position` bytes whenever response.code == 200
+                // and position > 0, assuming the server ignored Range and returned the full file.
+                // Because `&range=start-end` makes googlevideo return 200 with ONLY the slice bytes,
+                // normalize 200 -> 206 Partial Content so OkHttpDataSource sets bytesToSkip = 0.
+                if (removeRangeHeader && response.code == 200) {
+                    return@addInterceptor response.newBuilder()
+                        .code(206)
+                        .message("Partial Content")
+                        .build()
                 }
                 response
             }

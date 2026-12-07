@@ -155,4 +155,13 @@
     <string name="likes_format">%1$s likes</string>
     <string name="web_player">Web Player</string>
     <string name="mobile_web_player">Mobile Web</string>
+    <string name="save_account_quick_signin_title">Save account for quick sign-in</string>
+    <string name="save_account_quick_signin_desc">Sign back in with one tap without opening Google</string>
+    <string name="saved_account_label">Saved Google Account</string>
+    <string name="saved_account_ready">Saved locally (encrypted) • Ready for 1-tap sign-in</string>
+    <string name="quick_sign_in_action">Sign in automatically</string>
+    <string name="use_another_account">Another account</string>
+    <string name="forget_saved_account">Forget</string>
+    <string name="sign_out_confirm_saved_body">Switch to Guest mode? Your encrypted account stays saved on this device so you can sign back in with one tap.</string>
+    <string name="quick_signed_in_toast">Signed in from saved account</string>
 </resources>

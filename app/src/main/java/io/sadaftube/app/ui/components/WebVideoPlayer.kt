@@ -83,11 +83,11 @@ fun WebVideoPlayer(
           <div id="youTubePlayerDOM"></div>
           <script>
             var playerReady = false;
-            var fallbackTimer = setTimeout(function() {
+            var apiLoadTimer = setTimeout(function() {
               if (!playerReady) {
                 window.location.replace('https://m.youtube.com/watch?v=$safeVideoId');
               }
-            }, 6500);
+            }, 10000);
 
             function onYouTubeIframeAPIReady() {
               try {
@@ -110,30 +110,22 @@ fun WebVideoPlayer(
                   events: {
                     onReady: function(event) {
                       playerReady = true;
-                      clearTimeout(fallbackTimer);
+                      clearTimeout(apiLoadTimer);
                       var iframe = document.querySelector('iframe');
                       if (iframe) {
                         iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
                         iframe.setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share');
                       }
-                      fallbackTimer = setTimeout(function() {
-                        window.location.replace('https://m.youtube.com/watch?v=$safeVideoId');
-                      }, 5500);
                       try { event.target.playVideo(); } catch (_) {}
                     },
-                    onStateChange: function(event) {
-                      if (event.data === 1 || event.data === 2 || event.data === 3) {
-                        clearTimeout(fallbackTimer);
-                      }
-                    },
                     onError: function(err) {
-                      clearTimeout(fallbackTimer);
+                      clearTimeout(apiLoadTimer);
                       window.location.replace('https://m.youtube.com/watch?v=$safeVideoId');
                     }
                   }
                 });
               } catch (e) {
-                clearTimeout(fallbackTimer);
+                clearTimeout(apiLoadTimer);
                 window.location.replace('https://m.youtube.com/watch?v=$safeVideoId');
               }
             }
@@ -161,7 +153,7 @@ fun WebVideoPlayer(
                 ytm-slim-video-metadata-section-renderer, ytm-comments-entry-point-header-renderer,
                 ytm-companion-slot, .related-chips-slot-wrapper, ytm-promoted-sparkles-web-renderer,
                 .ytp-OpenInApp, ytm-mealbar-promo-renderer { display: none !important; }
-                #player-container-id, .player-size, #player, .html5-video-player, ytm-shorts-player-renderer {
+                #player-container-id {
                   position: fixed !important;
                   top: 0 !important;
                   left: 0 !important;
@@ -170,13 +162,6 @@ fun WebVideoPlayer(
                   max-height: 100vh !important;
                   padding: 0 !important;
                   margin: 0 !important;
-                  z-index: 9999 !important;
-                  background: #000 !important;
-                }
-                video {
-                  width: 100vw !important;
-                  height: 100vh !important;
-                  object-fit: contain !important;
                 }
               `;
               document.head.appendChild(s);

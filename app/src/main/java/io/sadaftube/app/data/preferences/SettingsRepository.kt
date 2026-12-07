@@ -36,6 +36,7 @@ class SettingsRepository(private val context: Context) {
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val TEXT_SCALE = floatPreferencesKey("text_scale")
         val AUTOPLAY_NEXT = booleanPreferencesKey("autoplay_next")
+        val SAVE_ACCOUNT_QUICK_SIGN_IN = booleanPreferencesKey("save_account_quick_sign_in")
         val INCOGNITO_MODE = booleanPreferencesKey("incognito_mode")
         val MUSIC_MODE_ACTIVE = booleanPreferencesKey("music_mode_active")
     }
@@ -61,6 +62,7 @@ class SettingsRepository(private val context: Context) {
             keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true,
             textScale = prefs[Keys.TEXT_SCALE] ?: 1.0f,
             autoplayNext = prefs[Keys.AUTOPLAY_NEXT] ?: false,
+            saveAccountForQuickSignIn = prefs[Keys.SAVE_ACCOUNT_QUICK_SIGN_IN] ?: true,
             incognitoMode = prefs[Keys.INCOGNITO_MODE] ?: false,
             musicModeActive = prefs[Keys.MUSIC_MODE_ACTIVE] ?: false
         )
@@ -123,6 +125,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setTextScale(scale: Float) {
         context.settingsDataStore.edit { it[Keys.TEXT_SCALE] = scale }
+    }
+
+    suspend fun setSaveAccountForQuickSignIn(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.SAVE_ACCOUNT_QUICK_SIGN_IN] = enabled }
     }
 
     suspend fun setAutoplayNext(enabled: Boolean) {

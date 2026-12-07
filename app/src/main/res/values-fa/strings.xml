@@ -155,4 +155,13 @@
     <string name="likes_format">%1$s پسند</string>
     <string name="web_player">پخش‌کننده وب</string>
     <string name="mobile_web_player">نسخه موبایل</string>
+    <string name="save_account_quick_signin_title">ذخیره حساب برای ورود سریع</string>
+    <string name="save_account_quick_signin_desc">ورود مجدد با یک ضربه بدون باز شدن صفحه گوگل</string>
+    <string name="saved_account_label">حساب ذخیره‌شده گوگل</string>
+    <string name="saved_account_ready">ذخیره‌شده با رمزنگاری • آماده ورود فوری</string>
+    <string name="quick_sign_in_action">ورود خودکار</string>
+    <string name="use_another_account">حساب دیگر</string>
+    <string name="forget_saved_account">حذف حساب</string>
+    <string name="sign_out_confirm_saved_body">خروج به حالت مهمان؟ حساب رمزنگاری‌شده شما روی دستگاه ذخیره می‌ماند تا بدون رفتن به صفحه گوگل دوباره وارد شوید.</string>
+    <string name="quick_signed_in_toast">ورود فوری انجام شد</string>
 </resources>

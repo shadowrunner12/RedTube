@@ -38,3 +38,7 @@
 ## v1.0.10 additions (WebView fallback player)
 - Added sandboxed `WebVideoPlayer` (zero JS bridges, no cleartext, domain-restricted to YouTube/Google) as an automatic fallback when direct `googlevideo.com` streams fail with HTTP 403 due to PO Token / SABR enforcement, plus manual Web Player / Mobile Web toggles in the player action bar. Approved by user to ensure reliable playback without implementing anti-bot challenge bypasses.
 - Added `Origin`/`Referer` headers for web-client `googlevideo.com` requests and `WEB_SAFARI` HLS client in signed-in extraction.
+
+## v1.0.13 additions (Saved account quick sign-in & 2-second playback cutoff fix)
+- Added optional AES-256-GCM Keystore-encrypted Saved Account (`saved_session.enc` in `noBackupFilesDir`) so signing out can preserve the encrypted account locally for 1-tap instant re-login without revisiting Google's login WebView, with an explicit Forget option for full cryptographic wipe.
+- Fixed the 2-second playback cutoff: normalized `&range=start-end` responses from HTTP 200 to 206 Partial Content so Media3 `OkHttpDataSource` sets `bytesToSkip = 0` on DASH segments > 0, and removed the post-`onReady` WebView timer that prematurely redirected active embeds.

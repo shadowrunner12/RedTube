@@ -114,6 +114,7 @@ data class AppSettings(
     val keepScreenOn: Boolean = true,
     val textScale: Float = 1.0f,
     val autoplayNext: Boolean = false,
+    val saveAccountForQuickSignIn: Boolean = true,
     val incognitoMode: Boolean = false,
     val musicModeActive: Boolean = false
 )

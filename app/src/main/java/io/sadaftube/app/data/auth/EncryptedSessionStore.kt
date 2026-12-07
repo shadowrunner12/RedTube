@@ -31,9 +31,9 @@ data class GoogleSession(
 )
 
 /**
- * Stores the optional Google sign-in session encrypted at rest using Android Keystore
- * AES-256-GCM inside noBackupFilesDir. Provides full sign-out wipe across encrypted
- * storage, CookieManager, and WebStorage.
+ * Stores the optional Google sign-in session (and an optional saved account for 1-tap
+ * re-login without revisiting Google's login page) encrypted at rest using Android Keystore
+ * AES-256-GCM inside noBackupFilesDir.
  */
 class EncryptedSessionStore(private val context: Context) {
 
@@ -44,16 +44,22 @@ class EncryptedSessionStore(private val context: Context) {
         private const val GCM_TAG_BITS = 128
         private const val IV_SIZE = 12
         private const val FILE_NAME = "session.enc"
+        private const val SAVED_FILE_NAME = "saved_session.enc"
     }
 
     private val json = Json { ignoreUnknownKeys = true }
     private val sessionFile: File = File(context.noBackupFilesDir, FILE_NAME)
+    private val savedSessionFile: File = File(context.noBackupFilesDir, SAVED_FILE_NAME)
 
     private val _session = MutableStateFlow<GoogleSession?>(null)
     val session: StateFlow<GoogleSession?> = _session.asStateFlow()
 
+    private val _savedSession = MutableStateFlow<GoogleSession?>(null)
+    val savedSession: StateFlow<GoogleSession?> = _savedSession.asStateFlow()
+
     init {
-        _session.value = loadSessionSync()
+        _session.value = loadEncryptedFileSync(sessionFile)
+        _savedSession.value = loadEncryptedFileSync(savedSessionFile)
     }
 
     suspend fun saveSession(
@@ -70,7 +76,8 @@ class EncryptedSessionStore(private val context: Context) {
             accountHandle = accountHandle,
             accountAvatarUrl = accountAvatarUrl
         )
-        writeModel(model)
+        writeEncryptedFile(sessionFile, model)
+        _session.value = model
     }
 
     suspend fun updateAccountProfile(
@@ -84,37 +91,96 @@ class EncryptedSessionStore(private val context: Context) {
             accountHandle = accountHandle ?: current.accountHandle,
             accountAvatarUrl = accountAvatarUrl ?: current.accountAvatarUrl
         )
-        writeModel(updated)
-    }
-
-    private fun writeModel(model: GoogleSession) {
-        val plaintext = json.encodeToString(model).toByteArray(Charsets.UTF_8)
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
-        val iv = cipher.iv
-        val ciphertext = cipher.doFinal(plaintext)
-
-        val payload = ByteArray(iv.size + ciphertext.size)
-        System.arraycopy(iv, 0, payload, 0, iv.size)
-        System.arraycopy(ciphertext, 0, payload, iv.size, ciphertext.size)
-
-        sessionFile.writeBytes(payload)
-        _session.value = model
+        writeEncryptedFile(sessionFile, updated)
+        _session.value = updated
+        if (savedSessionFile.exists()) {
+            writeEncryptedFile(savedSessionFile, updated)
+            _savedSession.value = updated
+        }
     }
 
     /**
-     * Complete sign-out wipe: deletes encrypted session file, clears in-memory state,
-     * wipes WebView CookieManager & WebStorage, and removes WebView cache directories.
+     * Signs out of the active session.
+     * - When [keepSavedAccount] is true: keeps an AES-256-GCM encrypted copy of the session
+     *   in `saved_session.enc` so the user can sign back in with 1 tap without opening Google,
+     *   while clearing the active session and WebView cookies for Guest mode.
+     * - When [keepSavedAccount] is false: performs a full cryptographic wipe (`signOutAndWipe`).
+     */
+    suspend fun signOut(keepSavedAccount: Boolean) = withContext(Dispatchers.IO) {
+        if (!keepSavedAccount) {
+            signOutAndWipe()
+            return@withContext
+        }
+        val current = _session.value
+        if (current != null) {
+            writeEncryptedFile(savedSessionFile, current)
+            _savedSession.value = current
+        }
+        _session.value = null
+        runCatching { if (sessionFile.exists()) sessionFile.delete() }
+        clearWebViewCookiesAndStorage()
+    }
+
+    /**
+     * Restores the previously saved encrypted account in one tap without opening Google's login page.
+     */
+    suspend fun restoreSavedSession(): Boolean = withContext(Dispatchers.IO) {
+        val saved = _savedSession.value ?: loadEncryptedFileSync(savedSessionFile) ?: return@withContext false
+        writeEncryptedFile(sessionFile, saved)
+        _session.value = saved
+        _savedSession.value = saved
+        withContext(Dispatchers.Main) {
+            runCatching {
+                val cm = CookieManager.getInstance()
+                cm.setAcceptCookie(true)
+                saved.cookieHeader.split(";")
+                    .map { it.trim() }
+                    .filter { it.contains("=") }
+                    .forEach { pair ->
+                        cm.setCookie("https://www.youtube.com", "$pair; Domain=.youtube.com; Path=/; Secure")
+                        cm.setCookie("https://m.youtube.com", "$pair; Domain=.youtube.com; Path=/; Secure")
+                    }
+                cm.flush()
+            }
+        }
+        true
+    }
+
+    /**
+     * Permanently deletes any saved quick-sign-in account.
+     */
+    suspend fun forgetSavedSession() = withContext(Dispatchers.IO) {
+        _savedSession.value = null
+        runCatching { if (savedSessionFile.exists()) savedSessionFile.delete() }
+        if (_session.value == null) {
+            deleteKeystoreKey()
+            clearWebViewCookiesAndStorage()
+        }
+    }
+
+    /**
+     * Complete sign-out wipe: deletes both active & saved encrypted session files,
+     * deletes the Android Keystore key, and wipes WebView CookieManager & WebStorage.
      */
     suspend fun signOutAndWipe() = withContext(Dispatchers.IO) {
         _session.value = null
+        _savedSession.value = null
         runCatching { if (sessionFile.exists()) sessionFile.delete() }
+        runCatching { if (savedSessionFile.exists()) savedSessionFile.delete() }
+        deleteKeystoreKey()
+        clearWebViewCookiesAndStorage()
+    }
+
+    private fun deleteKeystoreKey() {
         runCatching {
             val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
             if (ks.containsAlias(KEY_ALIAS)) {
                 ks.deleteEntry(KEY_ALIAS)
             }
         }
+    }
+
+    private suspend fun clearWebViewCookiesAndStorage() {
         withContext(Dispatchers.Main) {
             runCatching {
                 val cm = CookieManager.getInstance()
@@ -131,10 +197,24 @@ class EncryptedSessionStore(private val context: Context) {
         }
     }
 
-    private fun loadSessionSync(): GoogleSession? {
-        if (!sessionFile.exists()) return null
+    private fun writeEncryptedFile(targetFile: File, model: GoogleSession) {
+        val plaintext = json.encodeToString(model).toByteArray(Charsets.UTF_8)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
+        val iv = cipher.iv
+        val ciphertext = cipher.doFinal(plaintext)
+
+        val payload = ByteArray(iv.size + ciphertext.size)
+        System.arraycopy(iv, 0, payload, 0, iv.size)
+        System.arraycopy(ciphertext, 0, payload, iv.size, ciphertext.size)
+
+        targetFile.writeBytes(payload)
+    }
+
+    private fun loadEncryptedFileSync(sourceFile: File): GoogleSession? {
+        if (!sourceFile.exists()) return null
         return runCatching {
-            val payload = sessionFile.readBytes()
+            val payload = sourceFile.readBytes()
             if (payload.size <= IV_SIZE) return null
             val iv = payload.copyOfRange(0, IV_SIZE)
             val ciphertext = payload.copyOfRange(IV_SIZE, payload.size)

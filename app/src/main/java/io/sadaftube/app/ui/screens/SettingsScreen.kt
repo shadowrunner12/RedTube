@@ -89,6 +89,10 @@ fun SettingsScreen(
     onAutoplayNextChange: (Boolean) -> Unit = {},
     onClearStreamCache: () -> Unit = {},
     session: GoogleSession? = null,
+    savedSession: GoogleSession? = null,
+    onSaveAccountToggle: (Boolean) -> Unit = {},
+    onRestoreSavedAccountClick: () -> Unit = {},
+    onForgetSavedAccountClick: () -> Unit = {},
     onSignInClick: () -> Unit = {},
     onRefreshAccountClick: (suspend () -> Boolean)? = null,
     onSignOutClick: () -> Unit = {},
@@ -199,6 +203,27 @@ fun SettingsScreen(
                                 )
                             }
                         }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.save_account_quick_signin_title),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    text = stringResource(R.string.save_account_quick_signin_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.saveAccountForQuickSignIn,
+                                onCheckedChange = onSaveAccountToggle
+                            )
+                        }
                         Spacer(modifier = Modifier.height(12.dp))
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -234,6 +259,90 @@ fun SettingsScreen(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text(stringResource(R.string.sign_out_action), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            } else if (savedSession != null) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (!savedSession.accountAvatarUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = savedSession.accountAvatarUrl,
+                                    contentDescription = savedSession.accountName,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.AccountCircle,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(48.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = BidiUtils.isolate(
+                                        savedSession.accountName?.takeIf { it.isNotBlank() }
+                                            ?: stringResource(R.string.saved_account_label)
+                                    ),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (!savedSession.accountHandle.isNullOrBlank()) {
+                                    Text(
+                                        text = BidiUtils.ltr(savedSession.accountHandle),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(R.string.saved_account_ready),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        androidx.compose.material3.Button(
+                            onClick = onRestoreSavedAccountClick,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(stringResource(R.string.quick_sign_in_action))
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedButton(
+                                onClick = onSignInClick,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(stringResource(R.string.use_another_account), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = onForgetSavedAccountClick,
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.error
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(stringResource(R.string.forget_saved_account), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -591,7 +700,14 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showSignOutConfirm = false },
             title = { Text(stringResource(R.string.sign_out_confirm_title)) },
-            text = { Text(stringResource(R.string.sign_out_confirm_body)) },
+            text = {
+                Text(
+                    stringResource(
+                        if (settings.saveAccountForQuickSignIn) R.string.sign_out_confirm_saved_body
+                        else R.string.sign_out_confirm_body
+                    )
+                )
+            },
             confirmButton = {
                 TextButton(
                     onClick = {

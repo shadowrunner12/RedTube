@@ -262,6 +262,22 @@ private fun SadafTubeRoot(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val session by container.sessionStore.session.collectAsState()
+    val savedSession by container.sessionStore.savedSession.collectAsState()
+
+    val signInOrRestoreSaved: () -> Unit = {
+        if (savedSession != null) {
+            scope.launch {
+                if (container.sessionStore.restoreSavedSession()) {
+                    container.extractorService.clearCache()
+                    Toast.makeText(context, context.getString(R.string.quick_signed_in_toast), Toast.LENGTH_SHORT).show()
+                } else {
+                    navController.navigate(Routes.SIGN_IN)
+                }
+            }
+        } else {
+            navController.navigate(Routes.SIGN_IN)
+        }
+    }
     val isSignedIn = session != null && !settings.incognitoMode
 
     LaunchedEffect(session?.sapisid, session?.accountName) {
@@ -372,7 +388,7 @@ private fun SadafTubeRoot(
                         },
                         onChannelClick = { chId -> navController.navigate(Routes.channelRoute(chId)) },
                         onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                        onSignIn = { navController.navigate(Routes.SIGN_IN) }
+                        onSignIn = signInOrRestoreSaved
                     )
                 }
                 composable(Routes.SUBSCRIPTIONS) {
@@ -458,13 +474,26 @@ private fun SadafTubeRoot(
                         onKeepScreenOnChange = { scope.launch { container.settingsRepository.setKeepScreenOn(it) } },
                         onClearStreamCache = { container.extractorService.clearCache() },
                         session = session,
+                        savedSession = savedSession,
+                        onSaveAccountToggle = { enabled ->
+                            scope.launch {
+                                container.settingsRepository.setSaveAccountForQuickSignIn(enabled)
+                                if (!enabled) container.sessionStore.forgetSavedSession()
+                            }
+                        },
+                        onRestoreSavedAccountClick = signInOrRestoreSaved,
+                        onForgetSavedAccountClick = {
+                            scope.launch {
+                                container.sessionStore.forgetSavedSession()
+                            }
+                        },
                         onSignInClick = { navController.navigate(Routes.SIGN_IN) },
                         onRefreshAccountClick = {
                             container.accountClient.fetchAndStoreAccountProfile().isSuccess
                         },
                         onSignOutClick = {
                             scope.launch {
-                                container.sessionStore.signOutAndWipe()
+                                container.sessionStore.signOut(keepSavedAccount = settings.saveAccountForQuickSignIn)
                                 container.extractorService.clearCache()
                                 Toast.makeText(
                                     context,
@@ -521,8 +550,18 @@ private fun SadafTubeRoot(
                     navController.navigate(Routes.SETTINGS)
                 },
                 onSignIn = {
-                    container.playerController.minimizePlayer()
-                    navController.navigate(Routes.SIGN_IN)
+                    if (savedSession != null) {
+                        scope.launch {
+                            if (container.sessionStore.restoreSavedSession()) {
+                                container.extractorService.clearCache()
+                                container.playerController.retryCurrent()
+                                Toast.makeText(context, context.getString(R.string.quick_signed_in_toast), Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    } else {
+                        container.playerController.minimizePlayer()
+                        navController.navigate(Routes.SIGN_IN)
+                    }
                 },
                 onToggleLike = { videoId, liked ->
                     if (isSignedIn) {

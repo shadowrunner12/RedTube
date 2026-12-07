@@ -110,7 +110,7 @@ class PlaybackHttpAndDownloaderTest {
                 .build()
 
             dashClient.newCall(req).execute().use { resp ->
-                assertEquals(200, resp.code)
+                assertEquals(206, resp.code)
             }
 
             val recorded = server.takeRequest()
