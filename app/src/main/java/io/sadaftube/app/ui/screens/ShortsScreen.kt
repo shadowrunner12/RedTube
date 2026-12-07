@@ -226,15 +226,19 @@ fun ShortsScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .clickable {
-                                if (isActivePage) {
-                                    if (shortsPlayer.isPlaying) {
-                                        shortsPlayer.pause()
-                                    } else {
-                                        shortsPlayer.play()
+                            .then(
+                                if (isActivePage && activeShortError == null) {
+                                    Modifier.clickable {
+                                        if (shortsPlayer.isPlaying) {
+                                            shortsPlayer.pause()
+                                        } else {
+                                            shortsPlayer.play()
+                                        }
                                     }
+                                } else {
+                                    Modifier
                                 }
-                            }
+                            )
                     ) {
                         // Thumbnail backdrop while buffering or on adjacent pages
                         AsyncImage(
@@ -261,16 +265,26 @@ fun ShortsScreen(
                                 },
                                 modifier = Modifier.fillMaxSize()
                             )
+                        } else if (isActivePage && activeShortError != null) {
+                            io.sadaftube.app.ui.components.WebVideoPlayer(
+                                videoId = item.id,
+                                incognitoMode = false,
+                                mobileWebMode = false,
+                                keepScreenOn = true,
+                                loop = true,
+                                modifier = Modifier.fillMaxSize()
+                            )
                         }
 
                         // Subtle bottom gradient for text readability
                         Box(
                             modifier = Modifier
-                                .fillMaxSize()
+                                .fillMaxWidth()
+                                .height(160.dp)
+                                .align(Alignment.BottomCenter)
                                 .background(
                                     Brush.verticalGradient(
                                         colors = listOf(
-                                            Color.Transparent,
                                             Color.Transparent,
                                             Color.Black.copy(alpha = 0.78f)
                                         )
@@ -278,25 +292,7 @@ fun ShortsScreen(
                                 )
                         )
 
-                        if (isActivePage && activeShortError != null) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Color.Black.copy(alpha = 0.75f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                ExtractorErrorState(
-                                    errorDetail = activeShortError,
-                                    onRetry = {
-                                        val idx = pagerState.currentPage
-                                        shorts = shorts.toList() // trigger reload
-                                        if (idx >= 0) loadShorts()
-                                    },
-                                    onOpenSettings = onOpenSettings,
-                                    onSignIn = onSignIn
-                                )
-                            }
-                        } else if (isActivePage && isBufferingShort) {
+                        if (isActivePage && activeShortError == null && isBufferingShort) {
                             CircularProgressIndicator(
                                 color = Color.White,
                                 modifier = Modifier.align(Alignment.Center)
