@@ -308,6 +308,11 @@ class YouTubeExtractorService(
                     streamCache[details.video.id] = details
                     return@withContext Result.success(details)
                 }
+                val primaryMsg = primaryResult.exceptionOrNull()?.message.orEmpty()
+                return@withContext Result.failure(
+                    Exception("$primaryMsg\n[Signed-in fallback: ${fallback.exceptionOrNull()?.message}]",
+                        primaryResult.exceptionOrNull())
+                )
             }
             primaryResult
         }

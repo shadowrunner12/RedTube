@@ -118,7 +118,11 @@ class InnerTubeAccountClient(
             return AccountProfile(name = name, handle = handle, avatarUrl = avatar)
         }
 
-        internal fun parsePlayerResponseJson(rawJson: String, videoId: String): VideoStreamDetails? {
+        internal fun parsePlayerResponseJson(
+            rawJson: String,
+            videoId: String,
+            urlResolver: (JsonObject) -> String? = { o -> o["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } }
+        ): VideoStreamDetails? {
             val root = runCatching { Json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
             val playability = root["playabilityStatus"] as? JsonObject
             val status = playability?.get("status")?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -137,7 +141,7 @@ class InnerTubeAccountClient(
             val formats = streamingData["formats"] as? JsonArray
             formats?.forEachIndexed { idx, el ->
                 val obj = el as? JsonObject ?: return@forEachIndexed
-                val url = obj["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@forEachIndexed
+                val url = urlResolver(obj) ?: return@forEachIndexed
                 val height = obj["height"]?.jsonPrimitive?.intOrNull ?: 0
                 val fps = obj["fps"]?.jsonPrimitive?.intOrNull ?: 30
                 val bitrate = obj["bitrate"]?.jsonPrimitive?.intOrNull ?: 0
@@ -160,7 +164,7 @@ class InnerTubeAccountClient(
             val adaptive = streamingData["adaptiveFormats"] as? JsonArray
             adaptive?.forEachIndexed { idx, el ->
                 val obj = el as? JsonObject ?: return@forEachIndexed
-                val url = obj["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@forEachIndexed
+                val url = urlResolver(obj) ?: return@forEachIndexed
                 val mimeFull = obj["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 val mime = mimeFull.substringBefore(";")
                 val bitrate = obj["bitrate"]?.jsonPrimitive?.intOrNull ?: 0
@@ -241,6 +245,24 @@ class InnerTubeAccountClient(
                 hlsUrl = hlsUrl,
                 dashUrl = dashUrl
             )
+        }
+
+        /** Resolves a stream URL, handling signatureCipher and throttling "n" parameter via NewPipe's JS player. */
+        private fun resolveStreamUrl(obj: JsonObject, videoId: String): String? {
+            var url = obj["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            if (url == null) {
+                val cipher = (obj["signatureCipher"] ?: obj["cipher"])?.jsonPrimitive?.contentOrNull ?: return null
+                val params = cipher.split("&").associate {
+                    val kv = it.split("=", limit = 2)
+                    java.net.URLDecoder.decode(kv[0], "UTF-8") to java.net.URLDecoder.decode(kv.getOrElse(1) { "" }, "UTF-8")
+                }
+                val base = params["url"] ?: return null
+                val sig = params["s"] ?: return null
+                val sp = params["sp"] ?: "signature"
+                val deob = runCatching { org.schabi.newpipe.extractor.services.youtube.YoutubeJavaScriptPlayerManager.deobfuscateSignature(videoId, sig) }.getOrNull() ?: return null
+                url = base + (if (base.contains("?")) "&" else "?") + sp + "=" + java.net.URLEncoder.encode(deob, "UTF-8")
+            }
+            return runCatching { org.schabi.newpipe.extractor.services.youtube.YoutubeJavaScriptPlayerManager.getUrlWithThrottlingParameterDeobfuscated(videoId, url!!) }.getOrDefault(url)
         }
 
         internal fun parseVideosFromBrowseJson(rawJson: String): List<VideoItem> {
@@ -469,6 +491,10 @@ class InnerTubeAccountClient(
                 Triple("WEB", WEB_CLIENT_VERSION, "1")
             )
 
+            val sigTimestamp = runCatching {
+                org.schabi.newpipe.extractor.services.youtube.YoutubeJavaScriptPlayerManager.getSignatureTimestamp(videoId)
+            }.getOrNull()
+            val resolver: (JsonObject) -> String? = { o -> resolveStreamUrl(o, videoId) }
             var lastError = "Could not extract signed-in streams"
             var resolved: VideoStreamDetails? = null
 
@@ -484,6 +510,7 @@ class InnerTubeAccountClient(
                         }
                       },
                       "videoId": "$videoId",
+                      "playbackContext": {"contentPlaybackContext": {"signatureTimestamp": ${sigTimestamp ?: 0}}},
                       "contentCheckOk": true,
                       "racyCheckOk": true
                     }
@@ -516,9 +543,14 @@ class InnerTubeAccountClient(
                             return@use null
                         }
                         val body = resp.body?.string().orEmpty()
-                        parsePlayerResponseJson(body, videoId)
+                        val parsedBody = parsePlayerResponseJson(body, videoId, resolver)
+                        if (parsedBody == null) {
+                            val st = Regex("\"(?:status|reason)\"\\s*:\\s*\"([^\"]*)\"").findAll(body).take(2).joinToString(" / ") { it.groupValues[1] }
+                            lastError = "InnerTube $clientName: ${st.ifBlank { "no playable streams" }}"
+                        }
+                        parsedBody
                     }
-                }.getOrNull()
+                }.onFailure { lastError = "InnerTube $clientName: ${it.message}" }.getOrNull()
 
                 if (parsed != null) {
                     resolved = parsed
