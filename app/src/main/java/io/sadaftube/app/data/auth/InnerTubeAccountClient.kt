@@ -342,7 +342,8 @@ class InnerTubeAccountClient(
             }.orEmpty()
 
             val channelName = rowTexts.firstOrNull().orEmpty()
-            val published = rowTexts.lastOrNull()?.takeIf { it != channelName }.orEmpty()
+            val viewText = rowTexts.firstOrNull { parseViewCount(it) >= 0 }
+            val published = rowTexts.lastOrNull { it != channelName && it != viewText }.orEmpty()
 
             val thumbSources = obj["contentImage"]?.jsonObject
                 ?.get("thumbnailViewModel")?.jsonObject
@@ -375,8 +376,22 @@ class InnerTubeAccountClient(
                 channelUrl = if (channelId.isNotBlank()) "https://www.youtube.com/channel/$channelId" else "",
                 channelAvatarUrl = avatarUrl,
                 thumbnailUrl = thumbUrl,
-                uploadDate = published
+                uploadDate = published,
+                viewCount = viewText?.let { parseViewCount(it) } ?: -1L
             )
+        }
+
+        /** Parses "1.2M views", "12,345 views", "No views" into a number; -1 when text is not a view count. */
+        internal fun parseViewCount(text: String?): Long {
+            if (text.isNullOrBlank()) return -1L
+            val t = text.trim()
+            if (!Regex("view|watching|بازدید|تماشا", RegexOption.IGNORE_CASE).containsMatchIn(t)) return -1L
+            if (Regex("^no\\s+views", RegexOption.IGNORE_CASE).containsMatchIn(t)) return 0L
+            val m = Regex("([\\d.,]+)\\s*([KMB])?", RegexOption.IGNORE_CASE).find(t) ?: return -1L
+            val num = m.groupValues[1]
+            val mult = when (m.groupValues[2].uppercase()) { "K" -> 1_000.0; "M" -> 1_000_000.0; "B" -> 1_000_000_000.0; else -> 1.0 }
+            val d = if (mult == 1.0) num.replace(",", "").replace(".", "").toDoubleOrNull() else num.replace(",", "").toDoubleOrNull()
+            return d?.let { (it * mult).toLong() } ?: -1L
         }
 
         private fun parseVideoRenderer(obj: JsonObject): VideoItem? {
@@ -405,7 +420,8 @@ class InnerTubeAccountClient(
                 channelUrl = if (channelId.isNotBlank()) "https://www.youtube.com/channel/$channelId" else "",
                 thumbnailUrl = thumbUrl,
                 durationSeconds = parseDurationSeconds(lengthText),
-                uploadDate = published
+                uploadDate = published,
+                viewCount = parseViewCount(readText(obj["viewCountText"]) ?: readText(obj["shortViewCountText"]))
             )
         }
 

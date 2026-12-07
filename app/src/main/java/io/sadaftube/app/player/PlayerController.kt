@@ -74,7 +74,26 @@ class PlayerController(
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private val okHttpDataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
+    /** googlevideo URLs are bound to the client that produced them (`c=` param); send the matching User-Agent. */
+    private val playbackHttpClient: OkHttpClient = okHttpClient.newBuilder()
+        .addInterceptor { chain ->
+            val req = chain.request()
+            val client = req.url.queryParameter("c")
+            val ua = when {
+                req.url.host.endsWith("googlevideo.com") && client == "TVHTML5" ->
+                    "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+                req.url.host.endsWith("googlevideo.com") && client == "ANDROID" ->
+                    "com.google.android.youtube/19.09.37 (Linux; U; Android 14) gzip"
+                req.url.host.endsWith("googlevideo.com") && client == "IOS" ->
+                    "com.google.ios.youtube/19.09.3 (iPhone16,2; U; CPU iOS 17_4 like Mac OS X)"
+                else -> null
+            }
+            chain.proceed(if (ua != null) req.newBuilder().header("User-Agent", ua).build() else req)
+        }
+        .build()
+    private val failedUrls = mutableSetOf<String>()
+
+    private val okHttpDataSourceFactory = OkHttpDataSource.Factory(playbackHttpClient)
         .setUserAgent(OkHttpDownloader.USER_AGENT)
     private val defaultDataSourceFactory = DefaultDataSource.Factory(appContext, okHttpDataSourceFactory)
 
@@ -117,15 +136,19 @@ class PlayerController(
 
             override fun onPlayerError(error: PlaybackException) {
                 val details = _uiState.value.streamDetails
-                val currentOption = _uiState.value.selectedQuality
-                if (details != null && currentOption != null && currentOption.isVideoOnly) {
-                    val muxedFallback = details.muxedStreams.maxByOrNull { it.height }
-                    if (muxedFallback != null) {
-                        _uiState.update { it.copy(selectedQuality = muxedFallback, errorMessage = null) }
-                        prepareStreamOption(details, muxedFallback, exoPlayer.currentPosition.coerceAtLeast(0L))
+                if (details != null) {
+                    _uiState.value.selectedQuality?.let { failedUrls.add(it.url) }
+                    val next = details.muxedStreams
+                        .sortedByDescending { it.height }
+                        .firstOrNull { it.url !in failedUrls }
+                    if (next != null) {
+                        failedUrls.add(next.url)
+                        _uiState.update { it.copy(selectedQuality = next, errorMessage = null) }
+                        prepareStreamOption(details, next, exoPlayer.currentPosition.coerceAtLeast(0L))
                         return
                     }
-                    if (!details.hlsUrl.isNullOrBlank()) {
+                    if (!details.hlsUrl.isNullOrBlank() && details.hlsUrl !in failedUrls) {
+                        failedUrls.add(details.hlsUrl)
                         _uiState.update { it.copy(errorMessage = null) }
                         exoPlayer.setMediaItem(buildMediaItem(Uri.parse(details.hlsUrl), details.video))
                         exoPlayer.prepare()
@@ -133,11 +156,15 @@ class PlayerController(
                         return
                     }
                 }
+                val http = generateSequence(error.cause) { it.cause }
+                    .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                    .firstOrNull()?.responseCode
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         isBuffering = false,
-                        errorMessage = error.localizedMessage ?: "Playback error"
+                        errorMessage = (error.localizedMessage ?: "Playback error") +
+                            (http?.let { c -> " (HTTP $c)" } ?: "")
                     )
                 }
             }
@@ -349,6 +376,7 @@ class PlayerController(
     }
 
     private fun startBestStream(details: VideoStreamDetails, audioOnly: Boolean, seekPositionMs: Long) {
+        failedUrls.clear()
         val preferOriginal = currentSettings.originalAudioLock
         if (audioOnly) {
             val audio = details.bestAudioStream(preferOriginal)
