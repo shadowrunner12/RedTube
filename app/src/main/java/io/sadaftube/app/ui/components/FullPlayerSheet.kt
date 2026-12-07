@@ -117,6 +117,7 @@ fun FullPlayerOverlay(
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
     onSignIn: (() -> Unit)? = null,
+    onToggleLike: ((String, Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val video = state.currentVideo ?: return
@@ -464,21 +465,30 @@ fun FullPlayerOverlay(
 
                                 Spacer(modifier = Modifier.height(12.dp))
 
-                                // Action bar (Likes/Dislikes, Quality, Speed, Original Audio, Save, Download, Share)
+                                // Action bar (Like, Dislike, Quality, Speed, Original Audio, Save, Download, Share)
+                                var isLiked by remember(video.id) { mutableStateOf(false) }
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.horizontalScroll(rememberScrollState())
                                 ) {
-                                    val likes = state.streamDetails?.likeCount ?: -1L
-                                    if (likes >= 0) {
-                                        AssistChip(
-                                            onClick = {},
-                                            label = { Text(BidiUtils.formatCount(likes)) },
-                                            leadingIcon = {
-                                                Icon(Icons.Rounded.ThumbUp, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            }
-                                        )
-                                    }
+                                    val baseLikes = state.streamDetails?.likeCount ?: -1L
+                                    val displayLikes = if (baseLikes >= 0) baseLikes + if (isLiked) 1 else 0 else -1L
+                                    FilterChip(
+                                        selected = isLiked,
+                                        onClick = {
+                                            isLiked = !isLiked
+                                            onToggleLike?.invoke(video.id, isLiked)
+                                        },
+                                        label = {
+                                            Text(
+                                                if (displayLikes >= 0) BidiUtils.formatCount(displayLikes)
+                                                else stringResource(R.string.like_action)
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.ThumbUp, contentDescription = stringResource(R.string.like_action), modifier = Modifier.size(16.dp))
+                                        }
+                                    )
                                     if (settings.showDislikes && state.dislikeCount >= 0) {
                                         AssistChip(
                                             onClick = {},

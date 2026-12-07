@@ -29,9 +29,20 @@ data class SearchResponse(
     val channels: List<ChannelItem>
 )
 
+data class ChannelPlaylistItem(
+    val id: String,
+    val title: String,
+    val url: String,
+    val thumbnailUrl: String,
+    val streamCount: Long = -1L
+)
+
 data class ChannelDetails(
     val channel: ChannelItem,
-    val videos: List<VideoItem>
+    val videos: List<VideoItem>,
+    val shorts: List<VideoItem> = emptyList(),
+    val livestreams: List<VideoItem> = emptyList(),
+    val playlists: List<ChannelPlaylistItem> = emptyList()
 )
 
 data class FeedPage(
@@ -326,21 +337,60 @@ class YouTubeExtractorService(
                 subscriberCount = info.subscriberCount,
                 description = info.description ?: ""
             )
-            val videosTab = info.tabs.firstOrNull { tab ->
-                tab.contentFilters.any { it.equals("videos", ignoreCase = true) }
-            } ?: info.tabs.firstOrNull()
-
-            val videos = if (videosTab != null) {
-                runCatching {
-                    val tabInfo = ChannelTabInfo.getInfo(ServiceList.YouTube, videosTab)
-                    tabInfo.relatedItems
+            fun fetchTabVideos(filterKeyword: String): List<VideoItem> {
+                val tab = info.tabs.firstOrNull { t ->
+                    t.contentFilters.any { it.contains(filterKeyword, ignoreCase = true) }
+                } ?: return emptyList()
+                return runCatching {
+                    ChannelTabInfo.getInfo(ServiceList.YouTube, tab)
+                        .relatedItems
                         .filterIsInstance<StreamInfoItem>()
                         .mapNotNull { it.toVideoItem() }
                 }.getOrDefault(emptyList())
-            } else {
-                emptyList()
             }
-            ChannelDetails(channel = channelItem, videos = videos)
+
+            fun fetchTabPlaylists(): List<ChannelPlaylistItem> {
+                val tab = info.tabs.firstOrNull { t ->
+                    t.contentFilters.any { it.contains("playlist", ignoreCase = true) }
+                } ?: return emptyList()
+                return runCatching {
+                    ChannelTabInfo.getInfo(ServiceList.YouTube, tab)
+                        .relatedItems
+                        .filterIsInstance<org.schabi.newpipe.extractor.playlist.PlaylistInfoItem>()
+                        .map { pl ->
+                            ChannelPlaylistItem(
+                                id = pl.url ?: pl.name.orEmpty(),
+                                title = pl.name.orEmpty(),
+                                url = pl.url.orEmpty(),
+                                thumbnailUrl = pl.thumbnails.maxByOrNull { it.width }?.url.orEmpty(),
+                                streamCount = pl.streamCount
+                            )
+                        }
+                }.getOrDefault(emptyList())
+            }
+
+            val videos = fetchTabVideos("video").ifEmpty {
+                val firstTab = info.tabs.firstOrNull()
+                if (firstTab != null) {
+                    runCatching {
+                        ChannelTabInfo.getInfo(ServiceList.YouTube, firstTab)
+                            .relatedItems
+                            .filterIsInstance<StreamInfoItem>()
+                            .mapNotNull { it.toVideoItem() }
+                    }.getOrDefault(emptyList())
+                } else emptyList()
+            }
+            val shorts = fetchTabVideos("short")
+            val livestreams = fetchTabVideos("live")
+            val playlists = fetchTabPlaylists()
+
+            ChannelDetails(
+                channel = channelItem,
+                videos = videos,
+                shorts = shorts,
+                livestreams = livestreams,
+                playlists = playlists
+            )
         }
     }
 

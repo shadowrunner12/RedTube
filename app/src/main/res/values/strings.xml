@@ -136,4 +136,14 @@
     <string name="sign_out_confirm_title">Sign out?</string>
     <string name="sign_out_confirm_body">Are you sure you want to sign out and wipe your encrypted session from this device?</string>
     <string name="sign_out_action">Sign out</string>
+    <string name="channel_live">Live</string>
+    <string name="like_action">Like</string>
+    <string name="refresh_account">Refresh account</string>
+    <string name="account_refreshed">Account info updated</string>
+    <string name="account_refresh_failed">Could not fetch account info</string>
+    <string name="check_updates">Check for app &amp; extractor updates</string>
+    <string name="checking_updates">Checking GitHub Releases…</string>
+    <string name="update_available">Update available</string>
+    <string name="up_to_date">You are up to date</string>
+    <string name="download_update_apk">Download APK</string>
 </resources>

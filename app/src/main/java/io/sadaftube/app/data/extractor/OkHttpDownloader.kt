@@ -91,7 +91,10 @@ class OkHttpDownloader(
                 }
                 requestBuilder.header("Cookie", cookie)
                 if (activeSession.sapisid.isNotBlank() && url.contains("/youtubei/")) {
-                    requestBuilder.header("Authorization", InnerTubeAccountClient.buildSapisidHash(activeSession.sapisid))
+                    requestBuilder.header(
+                        "Authorization",
+                        InnerTubeAccountClient.buildFullAuthHeader(activeSession.cookieHeader, activeSession.sapisid)
+                    )
                     requestBuilder.header("Origin", YOUTUBE_ORIGIN)
                     requestBuilder.header("X-Origin", YOUTUBE_ORIGIN)
                     requestBuilder.header("X-Goog-AuthUser", "0")

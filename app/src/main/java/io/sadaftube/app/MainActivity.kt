@@ -450,6 +450,9 @@ private fun SadafTubeRoot(
                         onClearStreamCache = { container.extractorService.clearCache() },
                         session = session,
                         onSignInClick = { navController.navigate(Routes.SIGN_IN) },
+                        onRefreshAccountClick = {
+                            container.accountClient.fetchAndStoreAccountProfile().isSuccess
+                        },
                         onSignOutClick = {
                             scope.launch {
                                 container.sessionStore.signOutAndWipe()
@@ -460,7 +463,8 @@ private fun SadafTubeRoot(
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }
-                        }
+                        },
+                        onCheckUpdates = { container.updateChecker.checkForUpdates() }
                     )
                 }
                 composable(Routes.SIGN_IN) {
@@ -509,6 +513,11 @@ private fun SadafTubeRoot(
                 onSignIn = {
                     container.playerController.minimizePlayer()
                     navController.navigate(Routes.SIGN_IN)
+                },
+                onToggleLike = { videoId, liked ->
+                    if (isSignedIn) {
+                        scope.launch { container.accountClient.setVideoLiked(videoId, liked) }
+                    }
                 }
             )
         }

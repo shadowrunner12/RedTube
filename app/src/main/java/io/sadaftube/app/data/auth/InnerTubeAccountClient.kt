@@ -5,6 +5,8 @@ import io.sadaftube.app.domain.model.StreamOption
 import io.sadaftube.app.domain.model.VideoItem
 import io.sadaftube.app.domain.model.VideoStreamDetails
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -15,7 +17,6 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -28,12 +29,18 @@ data class AccountProfile(
     val avatarUrl: String? = null
 )
 
+private data class WatchNextMeta(
+    val relatedVideos: List<VideoItem> = emptyList(),
+    val likeCount: Long = -1L,
+    val channelAvatarUrl: String? = null
+)
+
 /**
  * Authenticated YouTube InnerTube client for:
  * 1. Account profile (avatar, display name, @handle/email) via /youtubei/v1/account/account_menu
- * 2. Signed-in Account Home, Subscriptions, and History feeds (supporting both videoRenderer and lockupViewModel)
- * 3. Signed-in video & Shorts stream extraction via /youtubei/v1/player (TVHTML5 / MWEB / WEB)
- *    so playback succeeds when anonymous IPs receive LOGIN_REQUIRED.
+ * 2. Signed-in Account Home, Subscriptions, and History feeds (videoRenderer + lockupViewModel)
+ * 3. Signed-in video & Shorts stream extraction via /youtubei/v1/player + /youtubei/v1/next (recommendations)
+ * 4. Like / Unlike video via /youtubei/v1/like/like and /youtubei/v1/like/removelike
  */
 class InnerTubeAccountClient(
     private val okHttpClient: OkHttpClient,
@@ -43,28 +50,61 @@ class InnerTubeAccountClient(
         private const val ORIGIN = "https://www.youtube.com"
         private const val BROWSE_URL = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"
         private const val PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+        private const val NEXT_URL = "https://www.youtube.com/youtubei/v1/next?prettyPrint=false"
         private const val ACCOUNT_MENU_URL = "https://www.youtube.com/youtubei/v1/account/account_menu?prettyPrint=false"
+        private const val LIKE_URL = "https://www.youtube.com/youtubei/v1/like/like?prettyPrint=false"
+        private const val REMOVE_LIKE_URL = "https://www.youtube.com/youtubei/v1/like/removelike?prettyPrint=false"
         private const val WEB_CLIENT_VERSION = "2.20260401.01.00"
         private const val MWEB_CLIENT_VERSION = "2.20260401.01.00"
         private const val TV_CLIENT_VERSION = "7.20260401.12.00"
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
-        fun extractSapisid(cookieHeader: String): String? {
-            val map = cookieHeader.split(";")
+        private fun parseCookies(cookieHeader: String): Map<String, String> =
+            cookieHeader.split(";")
                 .mapNotNull { part ->
                     val idx = part.indexOf('=')
                     if (idx <= 0) null else part.substring(0, idx).trim() to part.substring(idx + 1).trim()
                 }
                 .toMap()
+
+        fun extractSapisid(cookieHeader: String): String? {
+            val map = parseCookies(cookieHeader)
             return map["SAPISID"] ?: map["__Secure-3PAPISID"] ?: map["__Secure-1PAPISID"]
         }
 
-        fun buildSapisidHash(sapisid: String, timestampSec: Long = System.currentTimeMillis() / 1000L): String {
-            val input = "$timestampSec $sapisid $ORIGIN"
-            val sha1 = MessageDigest.getInstance("SHA-1")
+        private fun sha1Hex(input: String): String =
+            MessageDigest.getInstance("SHA-1")
                 .digest(input.toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(it) }
-            return "SAPISIDHASH ${timestampSec}_$sha1"
+
+        fun buildSapisidHash(sapisid: String, timestampSec: Long = System.currentTimeMillis() / 1000L): String {
+            return "SAPISIDHASH ${timestampSec}_${sha1Hex("$timestampSec $sapisid $ORIGIN")}"
+        }
+
+        /**
+         * Builds the full modern YouTube multi-hash Authorization header
+         * (SAPISIDHASH + SAPISID1PHASH + SAPISID3PHASH) required by account_menu, browse, and player.
+         */
+        fun buildFullAuthHeader(
+            cookieHeader: String,
+            fallbackSapisid: String,
+            timestampSec: Long = System.currentTimeMillis() / 1000L
+        ): String {
+            val map = parseCookies(cookieHeader)
+            val sapisid = map["SAPISID"] ?: map["__Secure-3PAPISID"] ?: fallbackSapisid
+            val sapisid1p = map["__Secure-1PAPISID"]
+            val sapisid3p = map["__Secure-3PAPISID"] ?: sapisid
+            val parts = mutableListOf<String>()
+            if (sapisid.isNotBlank()) {
+                parts.add("SAPISIDHASH ${timestampSec}_${sha1Hex("$timestampSec $sapisid $ORIGIN")}")
+            }
+            if (!sapisid1p.isNullOrBlank()) {
+                parts.add("SAPISID1PHASH ${timestampSec}_${sha1Hex("$timestampSec $sapisid1p $ORIGIN")}")
+            }
+            if (sapisid3p.isNotBlank()) {
+                parts.add("SAPISID3PHASH ${timestampSec}_${sha1Hex("$timestampSec $sapisid3p $ORIGIN")}")
+            }
+            return parts.joinToString(" ")
         }
 
         internal fun parseAccountProfileJson(rawJson: String): AccountProfile? {
@@ -234,17 +274,17 @@ class InnerTubeAccountClient(
         private fun traverseForVideos(element: JsonElement, out: MutableMap<String, VideoItem>) {
             when (element) {
                 is JsonObject -> {
-                    val videoRenderer = element["videoRenderer"] as? JsonObject
-                    if (videoRenderer != null) {
-                        parseVideoRenderer(videoRenderer)?.let { out.putIfAbsent(it.id, it) }
+                    (element["videoRenderer"] as? JsonObject)?.let { r ->
+                        parseVideoRenderer(r)?.let { out.putIfAbsent(it.id, it) }
                     }
-                    val gridVideoRenderer = element["gridVideoRenderer"] as? JsonObject
-                    if (gridVideoRenderer != null) {
-                        parseVideoRenderer(gridVideoRenderer)?.let { out.putIfAbsent(it.id, it) }
+                    (element["gridVideoRenderer"] as? JsonObject)?.let { r ->
+                        parseVideoRenderer(r)?.let { out.putIfAbsent(it.id, it) }
                     }
-                    val lockup = element["lockupViewModel"] as? JsonObject
-                    if (lockup != null) {
-                        parseLockupViewModel(lockup)?.let { out.putIfAbsent(it.id, it) }
+                    (element["compactVideoRenderer"] as? JsonObject)?.let { r ->
+                        parseVideoRenderer(r)?.let { out.putIfAbsent(it.id, it) }
+                    }
+                    (element["lockupViewModel"] as? JsonObject)?.let { l ->
+                        parseLockupViewModel(l)?.let { out.putIfAbsent(it.id, it) }
                     }
                     for ((_, value) in element) {
                         traverseForVideos(value, out)
@@ -326,7 +366,10 @@ class InnerTubeAccountClient(
                 ?: ""
             val channelId = obj["ownerText"]?.jsonObject?.get("runs")?.jsonArray?.firstOrNull()
                 ?.jsonObject?.get("navigationEndpoint")?.jsonObject?.get("browseEndpoint")
-                ?.jsonObject?.get("browseId")?.jsonPrimitive?.contentOrNull.orEmpty()
+                ?.jsonObject?.get("browseId")?.jsonPrimitive?.contentOrNull
+                ?: obj["longBylineText"]?.jsonObject?.get("runs")?.jsonArray?.firstOrNull()
+                    ?.jsonObject?.get("navigationEndpoint")?.jsonObject?.get("browseEndpoint")
+                    ?.jsonObject?.get("browseId")?.jsonPrimitive?.contentOrNull.orEmpty()
             val thumbs = obj["thumbnail"]?.jsonObject?.get("thumbnails")?.jsonArray
             val thumbUrl = thumbs?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
                 ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
@@ -363,15 +406,17 @@ class InnerTubeAccountClient(
         }
     }
 
-    suspend fun fetchAndStoreAccountProfile(): AccountProfile? = withContext(Dispatchers.IO) {
-        val current = sessionStore.session.value ?: return@withContext null
-        val profile = fetchAccountProfile(current.cookieHeader, current.sapisid) ?: return@withContext null
+    suspend fun fetchAndStoreAccountProfile(): Result<AccountProfile> = withContext(Dispatchers.IO) {
+        val current = sessionStore.session.value
+            ?: return@withContext Result.failure(IllegalStateException("Not signed in"))
+        val profile = fetchAccountProfile(current.cookieHeader, current.sapisid)
+            ?: return@withContext Result.failure(IllegalStateException("Could not read account profile"))
         sessionStore.updateAccountProfile(
             accountName = profile.name,
             accountHandle = profile.handle,
             accountAvatarUrl = profile.avatarUrl
         )
-        profile
+        Result.success(profile)
     }
 
     suspend fun fetchAccountProfile(cookieHeader: String, sapisid: String): AccountProfile? = withContext(Dispatchers.IO) {
@@ -395,7 +440,7 @@ class InnerTubeAccountClient(
                 .header("Origin", ORIGIN)
                 .header("Referer", "$ORIGIN/")
                 .header("Cookie", cookieHeader)
-                .header("Authorization", buildSapisidHash(sapisid))
+                .header("Authorization", buildFullAuthHeader(cookieHeader, sapisid))
                 .header("X-Origin", ORIGIN)
                 .header("X-Goog-AuthUser", "0")
                 .header("X-Youtube-Client-Name", "1")
@@ -409,74 +454,173 @@ class InnerTubeAccountClient(
     }
 
     /**
-     * Fetches playable streams using the user's signed-in session cookies + SAPISIDHASH
-     * via authenticated InnerTube player clients (TVHTML5 -> MWEB -> WEB).
-     * Resolves LOGIN_REQUIRED on VPN / flagged IPs for both regular videos and Shorts.
+     * Fetches playable streams AND watch-next recommendations using the signed-in session.
      */
     suspend fun getSignedInVideoDetails(videoId: String): Result<VideoStreamDetails> = withContext(Dispatchers.IO) {
         val current = sessionStore.session.value
             ?: return@withContext Result.failure(IllegalStateException("Not signed in"))
 
-        val clients = listOf(
-            Triple("TVHTML5", TV_CLIENT_VERSION, "7"),
-            Triple("MWEB", MWEB_CLIENT_VERSION, "2"),
-            Triple("WEB", WEB_CLIENT_VERSION, "1")
-        )
+        coroutineScope {
+            val nextDeferred = async { fetchWatchNext(videoId, current) }
 
-        var lastError = "Could not extract signed-in streams"
-        for ((clientName, clientVersion, clientId) in clients) {
+            val clients = listOf(
+                Triple("TVHTML5", TV_CLIENT_VERSION, "7"),
+                Triple("MWEB", MWEB_CLIENT_VERSION, "2"),
+                Triple("WEB", WEB_CLIENT_VERSION, "1")
+            )
+
+            var lastError = "Could not extract signed-in streams"
+            var resolved: VideoStreamDetails? = null
+
+            for ((clientName, clientVersion, clientId) in clients) {
+                val payload = """
+                    {
+                      "context": {
+                        "client": {
+                          "clientName": "$clientName",
+                          "clientVersion": "$clientVersion",
+                          "hl": "en",
+                          "gl": "US"
+                        }
+                      },
+                      "videoId": "$videoId",
+                      "contentCheckOk": true,
+                      "racyCheckOk": true
+                    }
+                """.trimIndent()
+
+                val ua = if (clientName == "TVHTML5") {
+                    "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+                } else {
+                    OkHttpDownloader.USER_AGENT
+                }
+
+                val req = Request.Builder()
+                    .url(PLAYER_URL)
+                    .post(payload.toRequestBody(JSON_MEDIA))
+                    .header("User-Agent", ua)
+                    .header("Origin", ORIGIN)
+                    .header("Referer", "$ORIGIN/watch?v=$videoId")
+                    .header("Cookie", current.cookieHeader)
+                    .header("Authorization", buildFullAuthHeader(current.cookieHeader, current.sapisid))
+                    .header("X-Origin", ORIGIN)
+                    .header("X-Goog-AuthUser", "0")
+                    .header("X-Youtube-Client-Name", clientId)
+                    .header("X-Youtube-Client-Version", clientVersion)
+                    .build()
+
+                val parsed = runCatching {
+                    okHttpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) {
+                            lastError = "InnerTube $clientName HTTP ${resp.code}"
+                            return@use null
+                        }
+                        val body = resp.body?.string().orEmpty()
+                        parsePlayerResponseJson(body, videoId)
+                    }
+                }.getOrNull()
+
+                if (parsed != null) {
+                    resolved = parsed
+                    break
+                }
+            }
+
+            if (resolved == null) {
+                return@coroutineScope Result.failure(IllegalStateException(lastError))
+            }
+
+            val watchNext = nextDeferred.await()
+            val merged = resolved.copy(
+                video = resolved.video.copy(
+                    channelAvatarUrl = resolved.video.channelAvatarUrl ?: watchNext.channelAvatarUrl
+                ),
+                likeCount = if (resolved.likeCount >= 0) resolved.likeCount else watchNext.likeCount,
+                relatedVideos = watchNext.relatedVideos.filter { it.id != videoId }
+            )
+            Result.success(merged)
+        }
+    }
+
+    private fun fetchWatchNext(videoId: String, session: GoogleSession): WatchNextMeta {
+        val payload = """
+            {
+              "context": {
+                "client": {
+                  "clientName": "WEB",
+                  "clientVersion": "$WEB_CLIENT_VERSION",
+                  "hl": "en",
+                  "gl": "US"
+                }
+              },
+              "videoId": "$videoId"
+            }
+        """.trimIndent()
+
+        val req = Request.Builder()
+            .url(NEXT_URL)
+            .post(payload.toRequestBody(JSON_MEDIA))
+            .header("User-Agent", OkHttpDownloader.USER_AGENT)
+            .header("Origin", ORIGIN)
+            .header("Referer", "$ORIGIN/watch?v=$videoId")
+            .header("Cookie", session.cookieHeader)
+            .header("Authorization", buildFullAuthHeader(session.cookieHeader, session.sapisid))
+            .header("X-Origin", ORIGIN)
+            .header("X-Goog-AuthUser", "0")
+            .header("X-Youtube-Client-Name", "1")
+            .header("X-Youtube-Client-Version", WEB_CLIENT_VERSION)
+            .build()
+
+        return runCatching {
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use WatchNextMeta()
+                val body = resp.body?.string().orEmpty()
+                val videos = parseVideosFromBrowseJson(body)
+                val root = runCatching { Json.parseToJsonElement(body) }.getOrNull()
+                val ownerRenderer = root?.let { findObjectByKey(it, "videoOwnerRenderer") }
+                val avatar = ownerRenderer?.get("thumbnail")?.jsonObject?.get("thumbnails")?.jsonArray
+                    ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+                WatchNextMeta(relatedVideos = videos, channelAvatarUrl = avatar)
+            }
+        }.getOrDefault(WatchNextMeta())
+    }
+
+    suspend fun setVideoLiked(videoId: String, liked: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+        val current = sessionStore.session.value
+            ?: return@withContext Result.failure(IllegalStateException("Not signed in"))
+        runCatching {
             val payload = """
                 {
                   "context": {
                     "client": {
-                      "clientName": "$clientName",
-                      "clientVersion": "$clientVersion",
+                      "clientName": "WEB",
+                      "clientVersion": "$WEB_CLIENT_VERSION",
                       "hl": "en",
                       "gl": "US"
                     }
                   },
-                  "videoId": "$videoId",
-                  "contentCheckOk": true,
-                  "racyCheckOk": true
+                  "target": {
+                    "videoId": "$videoId"
+                  }
                 }
             """.trimIndent()
-
-            val ua = if (clientName == "TVHTML5") {
-                "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
-            } else {
-                OkHttpDownloader.USER_AGENT
-            }
-
             val req = Request.Builder()
-                .url(PLAYER_URL)
+                .url(if (liked) LIKE_URL else REMOVE_LIKE_URL)
                 .post(payload.toRequestBody(JSON_MEDIA))
-                .header("User-Agent", ua)
+                .header("User-Agent", OkHttpDownloader.USER_AGENT)
                 .header("Origin", ORIGIN)
                 .header("Referer", "$ORIGIN/watch?v=$videoId")
                 .header("Cookie", current.cookieHeader)
-                .header("Authorization", buildSapisidHash(current.sapisid))
+                .header("Authorization", buildFullAuthHeader(current.cookieHeader, current.sapisid))
                 .header("X-Origin", ORIGIN)
                 .header("X-Goog-AuthUser", "0")
-                .header("X-Youtube-Client-Name", clientId)
-                .header("X-Youtube-Client-Version", clientVersion)
+                .header("X-Youtube-Client-Name", "1")
+                .header("X-Youtube-Client-Version", WEB_CLIENT_VERSION)
                 .build()
-
-            val parsed = runCatching {
-                okHttpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        lastError = "InnerTube $clientName HTTP ${resp.code}"
-                        return@use null
-                    }
-                    val body = resp.body?.string().orEmpty()
-                    parsePlayerResponseJson(body, videoId)
-                }
-            }.getOrNull()
-
-            if (parsed != null) {
-                return@withContext Result.success(parsed)
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("Like HTTP ${resp.code}")
             }
         }
-        Result.failure(IllegalStateException(lastError))
     }
 
     suspend fun getHomeFeed(): Result<List<VideoItem>> = browse("FEwhat_to_watch")
@@ -502,7 +646,7 @@ class InnerTubeAccountClient(
                 }
             """.trimIndent()
 
-            val authHeader = buildSapisidHash(currentSession.sapisid)
+            val authHeader = buildFullAuthHeader(currentSession.cookieHeader, currentSession.sapisid)
             val request = Request.Builder()
                 .url(BROWSE_URL)
                 .post(payload.toRequestBody(JSON_MEDIA))

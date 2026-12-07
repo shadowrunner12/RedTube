@@ -116,6 +116,23 @@ class PlayerController(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val details = _uiState.value.streamDetails
+                val currentOption = _uiState.value.selectedQuality
+                if (details != null && currentOption != null && currentOption.isVideoOnly) {
+                    val muxedFallback = details.muxedStreams.maxByOrNull { it.height }
+                    if (muxedFallback != null) {
+                        _uiState.update { it.copy(selectedQuality = muxedFallback, errorMessage = null) }
+                        prepareStreamOption(details, muxedFallback, exoPlayer.currentPosition.coerceAtLeast(0L))
+                        return
+                    }
+                    if (!details.hlsUrl.isNullOrBlank()) {
+                        _uiState.update { it.copy(errorMessage = null) }
+                        exoPlayer.setMediaItem(buildMediaItem(Uri.parse(details.hlsUrl), details.video))
+                        exoPlayer.prepare()
+                        exoPlayer.playWhenReady = true
+                        return
+                    }
+                }
                 _uiState.update {
                     it.copy(
                         isLoading = false,

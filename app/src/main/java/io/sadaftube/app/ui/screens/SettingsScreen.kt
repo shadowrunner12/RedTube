@@ -64,6 +64,7 @@ import io.sadaftube.app.data.auth.GoogleSession
 import io.sadaftube.app.domain.model.AppSettings
 import io.sadaftube.app.domain.model.ThemeMode
 import io.sadaftube.app.ui.theme.BidiUtils
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -87,12 +88,18 @@ fun SettingsScreen(
     onClearStreamCache: () -> Unit = {},
     session: GoogleSession? = null,
     onSignInClick: () -> Unit = {},
+    onRefreshAccountClick: (suspend () -> Boolean)? = null,
     onSignOutClick: () -> Unit = {},
+    onCheckUpdates: (suspend () -> Result<io.sadaftube.app.data.network.UpdateCheckResult>)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var showLicensesDialog by remember { mutableStateOf(false) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
+    var isRefreshingAccount by remember { mutableStateOf(false) }
+    var isCheckingUpdates by remember { mutableStateOf(false) }
+    var updateResult by remember { mutableStateOf<io.sadaftube.app.data.network.UpdateCheckResult?>(null) }
 
     Scaffold(
         modifier = modifier,
@@ -191,14 +198,41 @@ fun SettingsScreen(
                             }
                         }
                         Spacer(modifier = Modifier.height(12.dp))
-                        OutlinedButton(
-                            onClick = { showSignOutConfirm = true },
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error
-                            ),
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(stringResource(R.string.sign_out_wipe))
+                            if (onRefreshAccountClick != null) {
+                                OutlinedButton(
+                                    enabled = !isRefreshingAccount,
+                                    onClick = {
+                                        isRefreshingAccount = true
+                                        scope.launch {
+                                            val ok = onRefreshAccountClick.invoke()
+                                            isRefreshingAccount = false
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(
+                                                    if (ok) R.string.account_refreshed else R.string.account_refresh_failed
+                                                ),
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(stringResource(R.string.refresh_account), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { showSignOutConfirm = true },
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.error
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(stringResource(R.string.sign_out_action), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }
@@ -401,6 +435,26 @@ fun SettingsScreen(
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
             SectionHeader(stringResource(R.string.diagnostics_section))
+            if (onCheckUpdates != null) {
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.check_updates)) },
+                    supportingContent = {
+                        Text(
+                            if (isCheckingUpdates) stringResource(R.string.checking_updates)
+                            else stringResource(R.string.extractor_version_label)
+                        )
+                    },
+                    modifier = Modifier.clickable(enabled = !isCheckingUpdates) {
+                        isCheckingUpdates = true
+                        scope.launch {
+                            onCheckUpdates.invoke().onSuccess { res ->
+                                updateResult = res
+                            }
+                            isCheckingUpdates = false
+                        }
+                    }
+                )
+            }
             ListItem(
                 headlineContent = { Text(stringResource(R.string.extractor_version_label)) },
                 supportingContent = { Text(stringResource(R.string.extractor_update_desc)) },
@@ -428,6 +482,57 @@ fun SettingsScreen(
                 modifier = Modifier.clickable { showLicensesDialog = true }
             )
         }
+    }
+
+    updateResult?.let { info ->
+        AlertDialog(
+            onDismissRequest = { updateResult = null },
+            title = {
+                Text(
+                    stringResource(
+                        if (info.appUpdateAvailable || info.extractorUpdateAvailable) R.string.update_available
+                        else R.string.up_to_date
+                    )
+                )
+            },
+            text = {
+                Text(
+                    text = buildString {
+                        append("App: ${info.currentAppVersion}")
+                        if (info.latestAppVersion != null) append(" → Latest: ${info.latestAppVersion}")
+                        append("\nNewPipeExtractor: ${info.currentExtractorVersion}")
+                        if (info.latestExtractorVersion != null) append(" → Latest: ${info.latestExtractorVersion}")
+                    },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                val url = info.apkDownloadUrl ?: info.releasePageUrl
+                if (info.appUpdateAvailable && !url.isNullOrBlank()) {
+                    TextButton(
+                        onClick = {
+                            updateResult = null
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            }
+                        }
+                    ) {
+                        Text(stringResource(R.string.download_update_apk))
+                    }
+                } else {
+                    TextButton(onClick = { updateResult = null }) {
+                        Text(stringResource(R.string.close))
+                    }
+                }
+            },
+            dismissButton = {
+                if (info.appUpdateAvailable) {
+                    TextButton(onClick = { updateResult = null }) {
+                        Text(stringResource(R.string.close))
+                    }
+                }
+            }
+        )
     }
 
     if (showLicensesDialog) {

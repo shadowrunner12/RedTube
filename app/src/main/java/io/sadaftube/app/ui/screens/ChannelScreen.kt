@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,8 +17,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -27,12 +30,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,6 +58,7 @@ import io.sadaftube.app.data.repository.LibraryRepository
 import io.sadaftube.app.domain.model.VideoItem
 import io.sadaftube.app.ui.components.ExtractorErrorState
 import io.sadaftube.app.ui.components.VideoCard
+import io.sadaftube.app.ui.theme.BidiTitleText
 import io.sadaftube.app.ui.theme.BidiUtils
 import kotlinx.coroutines.launch
 
@@ -69,6 +76,7 @@ fun ChannelScreen(
     var details by remember { mutableStateOf<ChannelDetails?>(null) }
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var selectedTab by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
     val resolvedChannelId = details?.channel?.id ?: channelIdOrUrl
@@ -124,8 +132,15 @@ fun ChannelScreen(
                 }
             }
             else -> {
-                val ch = details!!.channel
-                val videos = details!!.videos
+                val d = details!!
+                val ch = d.channel
+                val tabTitles = listOf(
+                    stringResource(R.string.channel_videos),
+                    stringResource(R.string.nav_shorts),
+                    stringResource(R.string.channel_live),
+                    stringResource(R.string.library_playlists)
+                )
+
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().padding(innerPadding),
                     contentPadding = PaddingValues(bottom = 16.dp)
@@ -197,22 +212,118 @@ fun ChannelScreen(
                                     }
                                 }
                             }
+                            ScrollableTabRow(
+                                selectedTabIndex = selectedTab,
+                                edgePadding = 12.dp
+                            ) {
+                                tabTitles.forEachIndexed { idx, label ->
+                                    Tab(
+                                        selected = selectedTab == idx,
+                                        onClick = { selectedTab = idx },
+                                        text = { Text(label) }
+                                    )
+                                }
+                            }
                             HorizontalDivider()
-                            Text(
-                                text = stringResource(R.string.channel_videos),
-                                style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                            )
                         }
                     }
-                    items(videos, key = { it.id }) { video ->
-                        VideoCard(
-                            video = video,
-                            onClick = { onVideoClick(video) }
-                        )
+
+                    when (selectedTab) {
+                        0 -> {
+                            if (d.videos.isEmpty()) {
+                                item(key = "empty_videos") { EmptyTabMessage() }
+                            } else {
+                                items(d.videos, key = { "v_${it.id}" }) { video ->
+                                    VideoCard(video = video, onClick = { onVideoClick(video) })
+                                }
+                            }
+                        }
+                        1 -> {
+                            if (d.shorts.isEmpty()) {
+                                item(key = "empty_shorts") { EmptyTabMessage() }
+                            } else {
+                                items(d.shorts, key = { "s_${it.id}" }) { video ->
+                                    VideoCard(video = video, onClick = { onVideoClick(video) })
+                                }
+                            }
+                        }
+                        2 -> {
+                            if (d.livestreams.isEmpty()) {
+                                item(key = "empty_live") { EmptyTabMessage() }
+                            } else {
+                                items(d.livestreams, key = { "l_${it.id}" }) { video ->
+                                    VideoCard(video = video, onClick = { onVideoClick(video) })
+                                }
+                            }
+                        }
+                        3 -> {
+                            if (d.playlists.isEmpty()) {
+                                item(key = "empty_playlists") { EmptyTabMessage() }
+                            } else {
+                                items(d.playlists, key = { "p_${it.id}" }) { pl ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(136.dp)
+                                                .aspectRatio(16f / 9f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (pl.thumbnailUrl.isNotBlank()) {
+                                                AsyncImage(
+                                                    model = pl.thumbnailUrl,
+                                                    contentDescription = pl.title,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            } else {
+                                                Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, contentDescription = null)
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            BidiTitleText(
+                                                text = pl.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                maxLines = 2
+                                            )
+                                            if (pl.streamCount >= 0) {
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Text(
+                                                    text = "${pl.streamCount} ${stringResource(R.string.channel_videos)}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun EmptyTabMessage() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(32.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = stringResource(R.string.empty_feed),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }

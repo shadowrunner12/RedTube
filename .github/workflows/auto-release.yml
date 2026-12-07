@@ -1,0 +1,80 @@
+name: Auto-Update NewPipeExtractor & Release APK
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Check weekly on Mondays at 04:00 UTC for newer NewPipeExtractor releases
+    - cron: '0 4 * * 1'
+
+permissions:
+  contents: write
+
+jobs:
+  update-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check latest NewPipeExtractor release
+        id: check
+        run: |
+          CURRENT=$(grep 'newpipeExtractor =' gradle/libs.versions.toml | sed 's/.*"\(.*\)".*/\1/')
+          LATEST=$(curl -s https://api.github.com/repos/TeamNewPipe/NewPipeExtractor/releases/latest | jq -r '.tag_name')
+          echo "current=$CURRENT" >> $GITHUB_OUTPUT
+          echo "latest=$LATEST" >> $GITHUB_OUTPUT
+          if [ "$LATEST" != "null" ] && [ -n "$LATEST" ] && [ "$LATEST" != "$CURRENT" ]; then
+            echo "needs_update=true" >> $GITHUB_OUTPUT
+          else
+            echo "needs_update=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Bump NewPipeExtractor and app version
+        if: steps.check.outputs.needs_update == 'true' || github.event_name == 'workflow_dispatch'
+        id: bump
+        run: |
+          LATEST="${{ steps.check.outputs.latest }}"
+          if [ "${{ steps.check.outputs.needs_update }}" == "true" ]; then
+            sed -i "s/newpipeExtractor = \".*\"/newpipeExtractor = \"$LATEST\"/" gradle/libs.versions.toml
+            sed -i "s/NewPipeExtractor v[0-9.]\+/NewPipeExtractor $LATEST/g" app/src/main/res/values/strings.xml app/src/main/res/values-fa/strings.xml
+            sed -i "s/BUNDLED_EXTRACTOR_VERSION = \".*\"/BUNDLED_EXTRACTOR_VERSION = \"$LATEST\"/" app/src/main/java/io/sadaftube/app/data/network/UpdateChecker.kt
+          fi
+          OLD_CODE=$(grep 'versionCode =' app/build.gradle.kts | awk '{print $3}')
+          NEW_CODE=$((OLD_CODE + 1))
+          NEW_TAG="v1.0.$NEW_CODE"
+          sed -i "s/versionCode = $OLD_CODE/versionCode = $NEW_CODE/" app/build.gradle.kts
+          sed -i "s/versionName = \".*\"/versionName = \"1.0.$NEW_CODE\"/" app/build.gradle.kts
+          echo "tag=$NEW_TAG" >> $GITHUB_OUTPUT
+
+      - name: Set up JDK 21
+        if: steps.check.outputs.needs_update == 'true' || github.event_name == 'workflow_dispatch'
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Build Debug & Release APKs and run tests
+        if: steps.check.outputs.needs_update == 'true' || github.event_name == 'workflow_dispatch'
+        run: ./gradlew assembleDebug assembleRelease testDebugUnitTest
+
+      - name: Commit version bump
+        if: steps.check.outputs.needs_update == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "chore: Auto-update NewPipeExtractor to ${{ steps.check.outputs.latest }} (${{ steps.bump.outputs.tag }})"
+          git push
+
+      - name: Publish GitHub Release
+        if: steps.check.outputs.needs_update == 'true' || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.bump.outputs.tag }}
+          name: RedTube ${{ steps.bump.outputs.tag }} (NewPipeExtractor ${{ steps.check.outputs.latest }})
+          body: |
+            Automated build with NewPipeExtractor `${{ steps.check.outputs.latest }}`.
+            Download `app-debug.apk` to install directly on your phone.
+          files: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/release/app-release-unsigned.apk

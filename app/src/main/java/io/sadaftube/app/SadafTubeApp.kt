@@ -85,6 +85,10 @@ class AppContainer(application: Application) {
         ReturnYouTubeDislikeClient(okHttpClient)
     }
 
+    val updateChecker: io.sadaftube.app.data.network.UpdateChecker by lazy {
+        io.sadaftube.app.data.network.UpdateChecker(okHttpClient)
+    }
+
     val playerController: PlayerController by lazy {
         PlayerController(
             context = application,

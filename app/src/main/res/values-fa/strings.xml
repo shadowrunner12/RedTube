@@ -136,4 +136,14 @@
     <string name="sign_out_confirm_title">خروج از حساب کاربری؟</string>
     <string name="sign_out_confirm_body">آیا مطمئن هستید که می‌خواهید از حساب خود خارج شوید و نشست رمزنگاری‌شده از این دستگاه پاک شود؟</string>
     <string name="sign_out_action">خروج</string>
+    <string name="channel_live">پخش زنده</string>
+    <string name="like_action">پسندیدن</string>
+    <string name="refresh_account">بروزرسانی اطلاعات حساب</string>
+    <string name="account_refreshed">اطلاعات حساب بروزرسانی شد</string>
+    <string name="account_refresh_failed">دریافت اطلاعات حساب ناموفق بود</string>
+    <string name="check_updates">بررسی بروزرسانی برنامه و استخراج‌کننده</string>
+    <string name="checking_updates">در حال بررسی نسخه‌های جدید…</string>
+    <string name="update_available">نسخه جدید موجود است</string>
+    <string name="up_to_date">برنامه بروز است</string>
+    <string name="download_update_apk">دانلود نسخه جدید (APK)</string>
 </resources>
