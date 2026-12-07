@@ -110,6 +110,8 @@ data class AppSettings(
     val autoRotateFullscreen: Boolean = true,
     val doubleTapSeekSeconds: Int = 10,
     val keepScreenOn: Boolean = true,
+    val textScale: Float = 1.0f,
+    val autoplayNext: Boolean = false,
     val incognitoMode: Boolean = false,
     val musicModeActive: Boolean = false
 )

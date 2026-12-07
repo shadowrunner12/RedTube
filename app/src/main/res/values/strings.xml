@@ -146,4 +146,11 @@
     <string name="update_available">Update available</string>
     <string name="up_to_date">You are up to date</string>
     <string name="download_update_apk">Download APK</string>
+    <string name="autoplay_next_title">Autoplay next video</string>
+    <string name="autoplay_next_desc">Play the first suggestion when a video ends</string>
+    <string name="text_size_title">Text size</string>
+    <string name="sleep_timer">Sleep timer</string>
+    <string name="sleep_timer_off">Off</string>
+    <string name="sleep_timer_minutes">%1$d min</string>
+    <string name="likes_format">%1$s likes</string>
 </resources>

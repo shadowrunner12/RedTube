@@ -85,6 +85,8 @@ fun SettingsScreen(
     onAutoRotateFullscreenChange: (Boolean) -> Unit = {},
     onDoubleTapSeekChange: (Int) -> Unit = {},
     onKeepScreenOnChange: (Boolean) -> Unit = {},
+    onTextScaleChange: (Float) -> Unit = {},
+    onAutoplayNextChange: (Boolean) -> Unit = {},
     onClearStreamCache: () -> Unit = {},
     session: GoogleSession? = null,
     onSignInClick: () -> Unit = {},
@@ -414,6 +416,30 @@ fun SettingsScreen(
                     )
                 }
             )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.autoplay_next_title)) },
+                supportingContent = { Text(stringResource(R.string.autoplay_next_desc)) },
+                trailingContent = {
+                    Switch(checked = settings.autoplayNext, onCheckedChange = onAutoplayNextChange)
+                }
+            )
+            Text(
+                text = stringResource(R.string.text_size_title),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                listOf(0.85f, 1.0f, 1.15f, 1.3f, 1.5f).forEach { sc ->
+                    FilterChip(
+                        selected = settings.textScale == sc,
+                        onClick = { onTextScaleChange(sc) },
+                        label = { Text(BidiUtils.ltr("${(sc * 100).toInt()}%")) }
+                    )
+                }
+            }
             Text(
                 text = stringResource(R.string.double_tap_seek_title),
                 style = MaterialTheme.typography.bodyMedium,

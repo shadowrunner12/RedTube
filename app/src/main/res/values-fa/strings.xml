@@ -146,4 +146,11 @@
     <string name="update_available">نسخه جدید موجود است</string>
     <string name="up_to_date">برنامه بروز است</string>
     <string name="download_update_apk">دانلود نسخه جدید (APK)</string>
+    <string name="autoplay_next_title">پخش خودکار ویدیوی بعدی</string>
+    <string name="autoplay_next_desc">پس از پایان ویدیو، اولین پیشنهاد پخش شود</string>
+    <string name="text_size_title">اندازه متن</string>
+    <string name="sleep_timer">تایمر خواب</string>
+    <string name="sleep_timer_off">خاموش</string>
+    <string name="sleep_timer_minutes">%1$d دقیقه</string>
+    <string name="likes_format">%1$s پسند</string>
 </resources>

@@ -108,6 +108,7 @@ fun FullPlayerOverlay(
     onEnterPip: (() -> Unit)? = null,
     onSelectQuality: (StreamOption?) -> Unit,
     onSelectSpeed: (Float) -> Unit,
+    onSetSleepTimer: (Int) -> Unit = {},
     onSeekBy: (Long) -> Unit,
     onToggleOriginalAudio: (Boolean) -> Unit,
     onUndoSponsorSkip: () -> Unit,
@@ -573,6 +574,7 @@ fun FullPlayerOverlay(
                             items(related, key = { it.id }) { relatedVideo ->
                                 CompactVideoRow(
                                     video = relatedVideo,
+                                    likeCount = state.relatedLikes[relatedVideo.id] ?: -1L,
                                     onClick = { onPlayRelated(relatedVideo) }
                                 )
                             }
@@ -640,7 +642,27 @@ fun FullPlayerOverlay(
                     }
                 )
             }
-            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = stringResource(R.string.sleep_timer),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+            )
+            androidx.compose.foundation.layout.Row(
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = 20.dp)
+            ) {
+                listOf(0, 15, 30, 60).forEach { m ->
+                    FilterChip(
+                        selected = (m == 0 && state.sleepTimerEndMs == 0L),
+                        onClick = { onSetSleepTimer(m); showSpeedSheet = false },
+                        label = {
+                            Text(if (m == 0) stringResource(R.string.sleep_timer_off)
+                                 else stringResource(R.string.sleep_timer_minutes, m))
+                        }
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 

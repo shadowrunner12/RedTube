@@ -150,7 +150,8 @@ fun VideoCard(
 fun CompactVideoRow(
     video: VideoItem,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    likeCount: Long = -1L
 ) {
     val durationText = remember(video.durationSeconds) { BidiUtils.formatDuration(video.durationSeconds) }
 
@@ -203,6 +204,20 @@ fun CompactVideoRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            val stats = buildList {
+                if (video.viewCount >= 0) add(stringResource(R.string.views_format, BidiUtils.formatCount(video.viewCount)))
+                if (likeCount >= 0) add(stringResource(R.string.likes_format, BidiUtils.formatCount(likeCount)))
+                if (video.uploadDate.isNotBlank()) add(BidiUtils.isolate(video.uploadDate))
+            }
+            if (stats.isNotEmpty()) {
+                Text(
+                    text = stats.joinToString(" • "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

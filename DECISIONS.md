@@ -28,3 +28,9 @@
 ## 7. Reproducible & Optimized Release Builds
 - **Decision**: Enable R8 minification, resource shrinking, `dependenciesInfo { includeInApk = false }`, `resourceConfigurations += listOf("en", "fa")`, and ship `baseline-prof.txt` with `profileinstaller`.
 - **Rationale**: Minimizes APK size, improves AOT cold startup performance, and avoids embedding Play Store signing metadata blocks that hurt build reproducibility.
+
+## v1.0.9 additions (beyond original feature list)
+- Accessibility: in-app text size scale (85–150%).
+- Autoplay next video (off by default) and a sleep timer (15/30/60 min) in the speed sheet.
+- Related videos show view counts and (via Return YouTube Dislike, already an allowed endpoint) like counts.
+- Signed-in stream resolution probes each candidate client's stream URL (Range 0-1) and skips clients that return 403.

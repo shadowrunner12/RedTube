@@ -59,7 +59,9 @@ data class PlayerUiState(
     val playbackSpeed: Float = 1.0f,
     val isExpanded: Boolean = false,
     val isFullscreen: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val relatedLikes: Map<String, Long> = emptyMap(),
+    val sleepTimerEndMs: Long = 0L
 )
 
 @OptIn(UnstableApi::class)
@@ -87,7 +89,7 @@ class PlayerController(
                 req.url.host.endsWith("googlevideo.com") && client == "ANDROID" ->
                     "com.google.android.youtube/19.09.37 (Linux; U; Android 14) gzip"
                 req.url.host.endsWith("googlevideo.com") && client == "IOS" ->
-                    "com.google.ios.youtube/19.09.3 (iPhone16,2; U; CPU iOS 17_4 like Mac OS X)"
+                    "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
                 else -> null
             }
             chain.proceed(if (ua != null) req.newBuilder().header("User-Agent", ua).build() else req)
@@ -128,6 +130,9 @@ class PlayerController(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED && currentSettings.autoplayNext) {
+                    _uiState.value.streamDetails?.relatedVideos?.firstOrNull()?.let { playVideo(it) }
+                }
                 _uiState.update {
                     it.copy(
                         isBuffering = playbackState == Player.STATE_BUFFERING,
@@ -222,6 +227,7 @@ class PlayerController(
             it.copy(
                 currentVideo = video,
                 streamDetails = null,
+                relatedLikes = emptyMap(),
                 selectedQuality = null,
                 audioOnlyMode = audioOnly,
                 dislikeCount = -1L,
@@ -275,6 +281,16 @@ class PlayerController(
                     libraryRepository.recordWatch(details.video, incognitoMode = currentSettings.incognitoMode)
                 }
                 startBestStream(details, audioOnly = audioOnly, seekPositionMs = 0L)
+                if (currentSettings.showDislikes && !currentSettings.incognitoMode) {
+                    launch(Dispatchers.IO) {
+                        details.relatedVideos.take(12).forEach { rv ->
+                            val r = dislikeClient.getDislikes(rv.id)
+                            if (r != null && r.likes >= 0) {
+                                _uiState.update { it.copy(relatedLikes = it.relatedLikes + (rv.id to r.likes)) }
+                            }
+                        }
+                    }
+                }
                 // Prefetch next related video's metadata
                 details.relatedVideos.firstOrNull()?.let { nextVideo ->
                     launch(Dispatchers.IO) {
@@ -432,6 +448,24 @@ class PlayerController(
         }
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
+    }
+
+    private var sleepJob: Job? = null
+
+    /** Pauses playback after [minutes]; 0 cancels the timer. */
+    fun setSleepTimer(minutes: Int) {
+        sleepJob?.cancel()
+        if (minutes <= 0) {
+            _uiState.update { it.copy(sleepTimerEndMs = 0L) }
+            return
+        }
+        val end = System.currentTimeMillis() + minutes * 60_000L
+        _uiState.update { it.copy(sleepTimerEndMs = end) }
+        sleepJob = scope.launch {
+            delay(minutes * 60_000L)
+            exoPlayer.pause()
+            _uiState.update { it.copy(sleepTimerEndMs = 0L) }
+        }
     }
 
     fun togglePlayPause() {

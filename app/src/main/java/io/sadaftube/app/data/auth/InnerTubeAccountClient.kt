@@ -503,6 +503,7 @@ class InnerTubeAccountClient(
 
             val clients = listOf(
                 Triple("ANDROID_VR", "1.60.19", "28"),
+                Triple("IOS", "20.10.4", "5"),
                 Triple("TVHTML5", TV_CLIENT_VERSION, "7"),
                 Triple("MWEB", MWEB_CLIENT_VERSION, "2"),
                 Triple("WEB", WEB_CLIENT_VERSION, "1")
@@ -514,11 +515,14 @@ class InnerTubeAccountClient(
             val resolver: (JsonObject) -> String? = { o -> resolveStreamUrl(o, videoId) }
             var lastError = "Could not extract signed-in streams"
             var resolved: VideoStreamDetails? = null
+            var firstUnverified: VideoStreamDetails? = null
 
             for ((clientName, clientVersion, clientId) in clients) {
-                val extraClient = if (clientName == "ANDROID_VR")
-                    ""","deviceMake":"Oculus","deviceModel":"Quest 3","osName":"Android","osVersion":"12L","androidSdkVersion":32"""
-                else ""
+                val extraClient = when (clientName) {
+                    "ANDROID_VR" -> ""","deviceMake":"Oculus","deviceModel":"Quest 3","osName":"Android","osVersion":"12L","androidSdkVersion":32"""
+                    "IOS" -> ""","deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.3.2.22D82"""
+                    else -> ""
+                }
                 val payload = """
                     {
                       "context": {
@@ -540,6 +544,8 @@ class InnerTubeAccountClient(
                     "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
                 } else if (clientName == "ANDROID_VR") {
                     "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+                } else if (clientName == "IOS") {
+                    "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
                 } else {
                     OkHttpDownloader.USER_AGENT
                 }
@@ -550,8 +556,8 @@ class InnerTubeAccountClient(
                     .header("User-Agent", ua)
                     .header("X-Youtube-Client-Name", clientId)
                     .header("X-Youtube-Client-Version", clientVersion)
-                if (clientName != "ANDROID_VR") {
-                    // Native VR client must not carry web cookies/auth; web-style clients use the session.
+                if (clientName != "ANDROID_VR" && clientName != "IOS") {
+                    // Native client must not carry web cookies/auth; web-style clients use the session.
                     reqBuilder
                         .header("Origin", ORIGIN)
                         .header("Referer", "$ORIGIN/watch?v=$videoId")
@@ -579,10 +585,27 @@ class InnerTubeAccountClient(
                 }.onFailure { lastError = "InnerTube $clientName: ${it.message}" }.getOrNull()
 
                 if (parsed != null) {
-                    resolved = parsed
-                    break
+                    // Verify the stream is actually fetchable (googlevideo may 403 without a PO token).
+                    val probeUrl = (parsed.muxedStreams.firstOrNull() ?: parsed.audioStreams.firstOrNull()
+                        ?: parsed.videoOnlyStreams.firstOrNull())?.url
+                    val ok = probeUrl == null || runCatching {
+                        val probeUa = if (clientName == "TVHTML5") ua else ua
+                        val pr = Request.Builder().url(probeUrl).header("User-Agent", probeUa)
+                            .header("Range", "bytes=0-1").build()
+                        okHttpClient.newCall(pr).execute().use { r ->
+                            if (!r.isSuccessful) lastError = "InnerTube $clientName stream HTTP ${r.code}"
+                            r.isSuccessful
+                        }
+                    }.getOrDefault(true)
+                    if (ok) {
+                        resolved = parsed
+                        break
+                    } else if (firstUnverified == null) {
+                        firstUnverified = parsed
+                    }
                 }
             }
+            if (resolved == null) resolved = firstUnverified
 
             if (resolved == null) {
                 return@coroutineScope Result.failure(IllegalStateException(lastError))

@@ -154,6 +154,12 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            val baseDensity = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(
+                    baseDensity.density, baseDensity.fontScale * settings.textScale
+                )
+            ) {
             SadafTubeTheme(
                 themeMode = settings.themeMode,
                 dynamicColor = settings.dynamicColor
@@ -169,6 +175,7 @@ class MainActivity : AppCompatActivity() {
                         onEnterPip = { enterPipIfPossible() }
                     )
                 }
+            }
             }
         }
     }
@@ -446,6 +453,8 @@ private fun SadafTubeRoot(
                         onDefaultSpeedChange = { scope.launch { container.settingsRepository.setDefaultPlaybackSpeed(it) } },
                         onAutoRotateFullscreenChange = { scope.launch { container.settingsRepository.setAutoRotateFullscreen(it) } },
                         onDoubleTapSeekChange = { scope.launch { container.settingsRepository.setDoubleTapSeekSeconds(it) } },
+                        onTextScaleChange = { scope.launch { container.settingsRepository.setTextScale(it) } },
+                        onAutoplayNextChange = { scope.launch { container.settingsRepository.setAutoplayNext(it) } },
                         onKeepScreenOnChange = { scope.launch { container.settingsRepository.setKeepScreenOn(it) } },
                         onClearStreamCache = { container.extractorService.clearCache() },
                         session = session,
@@ -494,6 +503,7 @@ private fun SadafTubeRoot(
                 onToggleFullscreen = { container.playerController.toggleFullscreen() },
                 onEnterPip = onEnterPip,
                 onSelectQuality = { container.playerController.selectQuality(it) },
+                onSetSleepTimer = { container.playerController.setSleepTimer(it) },
                 onSelectSpeed = { container.playerController.setPlaybackSpeed(it) },
                 onSeekBy = { delta -> container.playerController.seekBy(delta) },
                 onToggleOriginalAudio = { locked ->

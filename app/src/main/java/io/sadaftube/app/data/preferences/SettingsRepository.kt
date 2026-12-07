@@ -34,6 +34,8 @@ class SettingsRepository(private val context: Context) {
         val AUTO_ROTATE_FULLSCREEN = booleanPreferencesKey("auto_rotate_fullscreen")
         val DOUBLE_TAP_SEEK_SECONDS = intPreferencesKey("double_tap_seek_seconds")
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val TEXT_SCALE = floatPreferencesKey("text_scale")
+        val AUTOPLAY_NEXT = booleanPreferencesKey("autoplay_next")
         val INCOGNITO_MODE = booleanPreferencesKey("incognito_mode")
         val MUSIC_MODE_ACTIVE = booleanPreferencesKey("music_mode_active")
     }
@@ -57,6 +59,8 @@ class SettingsRepository(private val context: Context) {
             autoRotateFullscreen = prefs[Keys.AUTO_ROTATE_FULLSCREEN] ?: true,
             doubleTapSeekSeconds = prefs[Keys.DOUBLE_TAP_SEEK_SECONDS] ?: 10,
             keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true,
+            textScale = prefs[Keys.TEXT_SCALE] ?: 1.0f,
+            autoplayNext = prefs[Keys.AUTOPLAY_NEXT] ?: false,
             incognitoMode = prefs[Keys.INCOGNITO_MODE] ?: false,
             musicModeActive = prefs[Keys.MUSIC_MODE_ACTIVE] ?: false
         )
@@ -115,6 +119,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setDoubleTapSeekSeconds(seconds: Int) {
         context.settingsDataStore.edit { it[Keys.DOUBLE_TAP_SEEK_SECONDS] = seconds }
+    }
+
+    suspend fun setTextScale(scale: Float) {
+        context.settingsDataStore.edit { it[Keys.TEXT_SCALE] = scale }
+    }
+
+    suspend fun setAutoplayNext(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.AUTOPLAY_NEXT] = enabled }
     }
 
     suspend fun setKeepScreenOn(enabled: Boolean) {
