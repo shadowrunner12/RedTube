@@ -1,0 +1,184 @@
+package io.sadaftube.app.player
+
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.dash.DashMediaSource
+import androidx.media3.exoplayer.dash.manifest.DashManifestParser
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import io.sadaftube.app.data.extractor.OkHttpDownloader
+import io.sadaftube.app.domain.model.StreamOption
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Port of NewPipe's `YoutubeHttpDataSource` & `PlaybackResolver` conventions for Media3 + OkHttp:
+ * - Appends `&rn=<counter>` request number to `/videoplayback` URLs.
+ * - Converts `Range: bytes=start-end` header to `&range=start-end` query parameter for DASH streams.
+ * - Sends `POST` with `{0x78, 0}` body to `/videoplayback` (with automatic fallback to `GET` on 400/405).
+ * - Aligns `User-Agent`, `Origin`, `Referer`, `Sec-Fetch-*`, and `TE: trailers` with the exact InnerTube client.
+ * - Builds `DashMediaSource` from `YoutubeProgressiveDashManifestCreator` XML manifests when available.
+ */
+object YouTubePlaybackHttp {
+
+    private const val YOUTUBE_ORIGIN = "https://www.youtube.com"
+    private val POST_BODY = byteArrayOf(0x78, 0x00)
+    private val requestNumber = AtomicLong(0L)
+
+    private val streamUserAgents: MutableMap<String, String> =
+        Collections.synchronizedMap(object : LinkedHashMap<String, String>(128, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+                size > 256
+        })
+
+    fun registerStreamUserAgent(url: String, userAgent: String?) {
+        if (url.isBlank() || userAgent.isNullOrBlank()) return
+        streamUserAgents[streamKey(url)] = userAgent
+    }
+
+    private fun streamKey(url: String): String = url.substringBefore("&range=").substringBefore("&rn=")
+
+    fun resolveUserAgent(rawUrl: String, explicitUa: String? = null): String {
+        if (!explicitUa.isNullOrBlank()) return explicitUa
+        streamUserAgents[streamKey(rawUrl)]?.let { return it }
+        if (runCatching { YoutubeParsingHelper.isVisionOsStreamingUrl(rawUrl) }.getOrDefault(false)) {
+            return runCatching { YoutubeParsingHelper.getVisionOsUserAgent(null) }
+                .getOrDefault("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15")
+        }
+        val client = rawUrl.toHttpUrlOrNull()?.queryParameter("c")
+        return when (client) {
+            "VISIONOS" -> runCatching { YoutubeParsingHelper.getVisionOsUserAgent(null) }
+                .getOrDefault("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15")
+            "TVHTML5" -> "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+            "ANDROID" -> "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip"
+            "IOS" -> "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+            else -> OkHttpDownloader.USER_AGENT
+        }
+    }
+
+    fun buildClient(
+        base: OkHttpClient,
+        rangeParameterEnabled: Boolean,
+        rnParameterEnabled: Boolean
+    ): OkHttpClient {
+        return base.newBuilder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val host = req.url.host.lowercase()
+                if (!host.endsWith("googlevideo.com")) {
+                    return@addInterceptor chain.proceed(req)
+                }
+
+                val isVideoPlayback = req.url.encodedPath.startsWith("/videoplayback")
+                var targetUrl = req.url.toString()
+
+                if (isVideoPlayback && rnParameterEnabled && !targetUrl.contains("&rn=") && !targetUrl.contains("?rn=")) {
+                    val sep = if (targetUrl.contains("?")) "&" else "?"
+                    targetUrl += "${sep}rn=${requestNumber.getAndIncrement()}"
+                }
+
+                val rangeHeader = req.header("Range")
+                var removeRangeHeader = false
+                if (isVideoPlayback && rangeParameterEnabled && rangeHeader != null && rangeHeader.startsWith("bytes=")) {
+                    val rangeSpec = rangeHeader.removePrefix("bytes=").trim()
+                    if (rangeSpec.isNotEmpty() && !targetUrl.contains("&range=")) {
+                        val parts = rangeSpec.split("-", limit = 2)
+                        val start = parts.getOrNull(0).orEmpty()
+                        val end = parts.getOrNull(1).orEmpty()
+                        if (start.isNotEmpty() && end.isNotEmpty()) {
+                            val sep = if (targetUrl.contains("?")) "&" else "?"
+                            targetUrl += "${sep}range=$start-$end"
+                            removeRangeHeader = true
+                        }
+                    }
+                }
+
+                val ua = resolveUserAgent(req.url.toString())
+                val clientParam = req.url.queryParameter("c")
+                val isWebUrl = runCatching { YoutubeParsingHelper.isWebStreamingUrl(targetUrl) }.getOrDefault(false) ||
+                    clientParam == "WEB" || clientParam == "MWEB" || clientParam == "TVHTML5" ||
+                    clientParam == "WEB_EMBEDDED_PLAYER" || clientParam == "WEB_REMIX"
+
+                fun buildAttempt(usePost: Boolean): Request {
+                    val b = req.newBuilder()
+                        .url(targetUrl)
+                        .header("User-Agent", ua)
+                        .header("TE", "trailers")
+                    if (removeRangeHeader) {
+                        b.removeHeader("Range")
+                    }
+                    if (isWebUrl) {
+                        b.header("Origin", YOUTUBE_ORIGIN)
+                        b.header("Referer", YOUTUBE_ORIGIN)
+                        b.header("Sec-Fetch-Dest", "empty")
+                        b.header("Sec-Fetch-Mode", "cors")
+                        b.header("Sec-Fetch-Site", "cross-site")
+                    }
+                    if (usePost && isVideoPlayback && req.method == "GET") {
+                        b.method("POST", POST_BODY.toRequestBody(null))
+                    }
+                    return b.build()
+                }
+
+                val response = chain.proceed(buildAttempt(usePost = true))
+                if (isVideoPlayback && req.method == "GET" && (response.code == 400 || response.code == 405)) {
+                    response.close()
+                    return@addInterceptor chain.proceed(buildAttempt(usePost = false))
+                }
+                response
+            }
+            .build()
+    }
+
+    /**
+     * Probes a candidate stream URL using the exact YouTube `/videoplayback` POST + `&rn` + `&range=0-1` convention.
+     */
+    fun probeStream(base: OkHttpClient, url: String, userAgent: String): Int {
+        registerStreamUserAgent(url, userAgent)
+        val probeClient = buildClient(base, rangeParameterEnabled = true, rnParameterEnabled = true)
+        val req = Request.Builder()
+            .url(url)
+            .header("Range", "bytes=0-1")
+            .build()
+        return probeClient.newCall(req).execute().use { it.code }
+    }
+
+    @OptIn(UnstableApi::class)
+    fun createStreamMediaSource(
+        option: StreamOption,
+        mediaItem: MediaItem,
+        dashDataSourceFactory: OkHttpDataSource.Factory,
+        progressiveDataSourceFactory: OkHttpDataSource.Factory
+    ): MediaSource {
+        option.userAgent?.let { registerStreamUserAgent(option.url, it) }
+        val manifestXml = option.dashManifest
+        if (!manifestXml.isNullOrBlank()) {
+            val parsedManifest = runCatching {
+                DashManifestParser().parse(Uri.parse(option.url), manifestXml.byteInputStream())
+            }.getOrNull()
+            if (parsedManifest != null) {
+                return DashMediaSource.Factory(dashDataSourceFactory)
+                    .createMediaSource(parsedManifest, mediaItem)
+            }
+        }
+        return ProgressiveMediaSource.Factory(progressiveDataSourceFactory)
+            .createMediaSource(mediaItem)
+    }
+
+    @OptIn(UnstableApi::class)
+    fun createHlsMediaSource(
+        mediaItem: MediaItem,
+        hlsDataSourceFactory: OkHttpDataSource.Factory
+    ): MediaSource {
+        return HlsMediaSource.Factory(hlsDataSourceFactory).createMediaSource(mediaItem)
+    }
+}

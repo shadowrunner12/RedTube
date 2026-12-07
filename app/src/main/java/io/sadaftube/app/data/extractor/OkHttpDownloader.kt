@@ -80,7 +80,24 @@ class OkHttpDownloader(
             requestBuilder.header("Accept-Language", "en-US,en;q=0.9")
         }
 
-        val isWebClientRequest = ytClientName == null || ytClientName in WEB_CLIENT_NAMES
+        val bodyPreview = if (dataToSend != null && url.contains("/youtubei/")) {
+            runCatching { String(dataToSend, Charsets.UTF_8) }.getOrDefault("")
+        } else {
+            ""
+        }
+        val isNonWebBody = bodyPreview.contains("\"VISIONOS\"") ||
+            bodyPreview.contains("\"ANDROID") ||
+            bodyPreview.contains("\"IOS\"") ||
+            bodyPreview.contains("\"TVHTML5")
+        val isWebClientRequest = !isNonWebBody && (
+            ytClientName in WEB_CLIENT_NAMES ||
+                (ytClientName == null && !url.contains("/youtubei/")) ||
+                (ytClientName == null && (
+                    bodyPreview.contains("\"WEB\"") ||
+                        bodyPreview.contains("\"MWEB\"") ||
+                        bodyPreview.contains("\"WEB_REMIX\"")
+                    ))
+            )
         if (isYouTubeWebHost(url) && isWebClientRequest) {
             val activeSession = if (isIncognitoProvider()) null else sessionProvider()
             if (activeSession != null && activeSession.cookieHeader.isNotBlank()) {

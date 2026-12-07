@@ -76,39 +76,21 @@ class PlayerController(
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    /** googlevideo URLs are bound to the client that produced them (`c=` param); send the matching User-Agent. */
-    private val playbackHttpClient: OkHttpClient = okHttpClient.newBuilder()
-        .addInterceptor { chain ->
-            val req = chain.request()
-            val client = req.url.queryParameter("c")
-            val isGoogleVideo = req.url.host.endsWith("googlevideo.com")
-            val ua = when {
-                isGoogleVideo && client == "TVHTML5" ->
-                    "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
-                isGoogleVideo && client == "ANDROID_VR" ->
-                    "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-                isGoogleVideo && client == "ANDROID" ->
-                    "com.google.android.youtube/19.09.37 (Linux; U; Android 14) gzip"
-                isGoogleVideo && client == "IOS" ->
-                    "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
-                isGoogleVideo && client == "WEB_SAFARI" ->
-                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15"
-                else -> null
-            }
-            val b = req.newBuilder()
-            if (ua != null) b.header("User-Agent", ua)
-            if (isGoogleVideo && (client == null || client.startsWith("WEB") || client == "MWEB" || client == "TVHTML5")) {
-                b.header("Origin", "https://www.youtube.com")
-                b.header("Referer", "https://www.youtube.com/")
-            }
-            chain.proceed(b.build())
-        }
-        .build()
-    private val failedUrls = mutableSetOf<String>()
+    private val dashDataSourceFactory = OkHttpDataSource.Factory(
+        YouTubePlaybackHttp.buildClient(okHttpClient, rangeParameterEnabled = true, rnParameterEnabled = true)
+    ).setUserAgent(OkHttpDownloader.USER_AGENT)
 
-    private val okHttpDataSourceFactory = OkHttpDataSource.Factory(playbackHttpClient)
-        .setUserAgent(OkHttpDownloader.USER_AGENT)
+    private val okHttpDataSourceFactory = OkHttpDataSource.Factory(
+        YouTubePlaybackHttp.buildClient(okHttpClient, rangeParameterEnabled = false, rnParameterEnabled = true)
+    ).setUserAgent(OkHttpDownloader.USER_AGENT)
+
+    private val hlsDataSourceFactory = OkHttpDataSource.Factory(
+        YouTubePlaybackHttp.buildClient(okHttpClient, rangeParameterEnabled = false, rnParameterEnabled = false)
+    ).setUserAgent(OkHttpDownloader.USER_AGENT)
+
     private val defaultDataSourceFactory = DefaultDataSource.Factory(appContext, okHttpDataSourceFactory)
+    private val failedUrls = mutableSetOf<String>()
+    private var autoRefreshedVideoId: String? = null
 
     val exoPlayer: ExoPlayer = ExoPlayer.Builder(appContext)
         .setMediaSourceFactory(DefaultMediaSourceFactory(defaultDataSourceFactory))
@@ -152,6 +134,7 @@ class PlayerController(
 
             override fun onPlayerError(error: PlaybackException) {
                 val details = _uiState.value.streamDetails
+                val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 if (details != null) {
                     _uiState.value.selectedQuality?.let { failedUrls.add(it.url) }
                     val next = details.muxedStreams
@@ -160,15 +143,21 @@ class PlayerController(
                     if (next != null) {
                         failedUrls.add(next.url)
                         _uiState.update { it.copy(selectedQuality = next, errorMessage = null) }
-                        prepareStreamOption(details, next, exoPlayer.currentPosition.coerceAtLeast(0L))
+                        prepareStreamOption(details, next, resumePos)
                         return
                     }
                     if (!details.hlsUrl.isNullOrBlank() && details.hlsUrl !in failedUrls) {
                         failedUrls.add(details.hlsUrl)
                         _uiState.update { it.copy(errorMessage = null) }
-                        exoPlayer.setMediaItem(buildMediaItem(Uri.parse(details.hlsUrl), details.video))
+                        val hlsItem = buildMediaItem(Uri.parse(details.hlsUrl), details.video)
+                        exoPlayer.setMediaSource(YouTubePlaybackHttp.createHlsMediaSource(hlsItem, hlsDataSourceFactory), resumePos)
                         exoPlayer.prepare()
                         exoPlayer.playWhenReady = true
+                        return
+                    }
+                    if (autoRefreshedVideoId != details.video.id) {
+                        autoRefreshedVideoId = details.video.id
+                        retryCurrent()
                         return
                     }
                 }
@@ -231,6 +220,7 @@ class PlayerController(
 
     fun playVideo(video: VideoItem, audioOnly: Boolean = false, expand: Boolean = true) {
         loadJob?.cancel()
+        autoRefreshedVideoId = null
         sponsorBlockHandler.clear()
         _uiState.update {
             it.copy(
@@ -408,8 +398,12 @@ class PlayerController(
         if (audioOnly) {
             val audio = details.bestAudioStream(preferOriginal)
             if (audio != null) {
-                val mediaSource = ProgressiveMediaSource.Factory(okHttpDataSourceFactory)
-                    .createMediaSource(buildMediaItem(Uri.parse(audio.url), details.video))
+                val mediaSource = YouTubePlaybackHttp.createStreamMediaSource(
+                    option = audio,
+                    mediaItem = buildMediaItem(Uri.parse(audio.url), details.video),
+                    dashDataSourceFactory = dashDataSourceFactory,
+                    progressiveDataSourceFactory = okHttpDataSourceFactory
+                )
                 exoPlayer.setMediaSource(mediaSource, seekPositionMs)
                 exoPlayer.prepare()
                 exoPlayer.playWhenReady = true
@@ -418,7 +412,8 @@ class PlayerController(
         }
 
         if (details.video.isLive && !details.hlsUrl.isNullOrBlank()) {
-            exoPlayer.setMediaItem(buildMediaItem(Uri.parse(details.hlsUrl), details.video))
+            val hlsItem = buildMediaItem(Uri.parse(details.hlsUrl), details.video)
+            exoPlayer.setMediaSource(YouTubePlaybackHttp.createHlsMediaSource(hlsItem, hlsDataSourceFactory))
             exoPlayer.prepare()
             exoPlayer.playWhenReady = true
             return
@@ -430,7 +425,8 @@ class PlayerController(
             _uiState.update { it.copy(selectedQuality = chosen) }
             prepareStreamOption(details, chosen, seekPositionMs)
         } else if (!details.hlsUrl.isNullOrBlank()) {
-            exoPlayer.setMediaItem(buildMediaItem(Uri.parse(details.hlsUrl), details.video))
+            val hlsItem = buildMediaItem(Uri.parse(details.hlsUrl), details.video)
+            exoPlayer.setMediaSource(YouTubePlaybackHttp.createHlsMediaSource(hlsItem, hlsDataSourceFactory), seekPositionMs)
             exoPlayer.prepare()
             exoPlayer.playWhenReady = true
         } else {
@@ -439,21 +435,29 @@ class PlayerController(
     }
 
     private fun prepareStreamOption(details: VideoStreamDetails, option: StreamOption, seekPositionMs: Long) {
-        val progressiveFactory = ProgressiveMediaSource.Factory(okHttpDataSourceFactory)
+        val videoItem = buildMediaItem(Uri.parse(option.url), details.video)
+        val videoSource = YouTubePlaybackHttp.createStreamMediaSource(
+            option = option,
+            mediaItem = videoItem,
+            dashDataSourceFactory = dashDataSourceFactory,
+            progressiveDataSourceFactory = okHttpDataSourceFactory
+        )
         if (option.isVideoOnly) {
             val audio = details.bestAudioStream(currentSettings.originalAudioLock)
             if (audio != null) {
-                val videoSource = progressiveFactory.createMediaSource(buildMediaItem(Uri.parse(option.url), details.video))
-                val audioSource = progressiveFactory.createMediaSource(MediaItem.fromUri(audio.url))
+                val audioSource = YouTubePlaybackHttp.createStreamMediaSource(
+                    option = audio,
+                    mediaItem = MediaItem.fromUri(audio.url),
+                    dashDataSourceFactory = dashDataSourceFactory,
+                    progressiveDataSourceFactory = okHttpDataSourceFactory
+                )
                 val merged = MergingMediaSource(videoSource, audioSource)
                 exoPlayer.setMediaSource(merged, seekPositionMs)
             } else {
-                val videoSource = progressiveFactory.createMediaSource(buildMediaItem(Uri.parse(option.url), details.video))
                 exoPlayer.setMediaSource(videoSource, seekPositionMs)
             }
         } else {
-            val mediaSource = progressiveFactory.createMediaSource(buildMediaItem(Uri.parse(option.url), details.video))
-            exoPlayer.setMediaSource(mediaSource, seekPositionMs)
+            exoPlayer.setMediaSource(videoSource, seekPositionMs)
         }
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true

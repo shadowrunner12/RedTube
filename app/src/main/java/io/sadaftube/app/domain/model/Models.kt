@@ -41,7 +41,9 @@ data class StreamOption(
     val audioTrackId: String? = null,
     val audioTrackName: String? = null,
     val audioLocale: String? = null,
-    val isOriginalAudio: Boolean = false
+    val isOriginalAudio: Boolean = false,
+    val dashManifest: String? = null,
+    val userAgent: String? = null
 )
 
 data class VideoStreamDetails(

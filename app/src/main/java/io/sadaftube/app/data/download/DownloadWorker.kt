@@ -98,12 +98,17 @@ class DownloadWorker(
         val outFile = File(dir, "sadaf_${videoId}.$ext")
 
         return@withContext runCatching {
+            stream.userAgent?.let { io.sadaftube.app.player.YouTubePlaybackHttp.registerStreamUserAgent(stream.url, it) }
+            val dlClient = io.sadaftube.app.player.YouTubePlaybackHttp.buildClient(
+                client,
+                rangeParameterEnabled = false,
+                rnParameterEnabled = true
+            )
             val req = Request.Builder()
                 .url(stream.url)
-                .header("User-Agent", OkHttpDownloader.USER_AGENT)
                 .build()
 
-            client.newCall(req).execute().use { resp ->
+            dlClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) error("HTTP ${resp.code}")
                 val body = resp.body ?: error("Empty response body")
                 val totalBytes = body.contentLength()

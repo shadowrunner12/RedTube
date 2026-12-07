@@ -121,7 +121,8 @@ class InnerTubeAccountClient(
         internal fun parsePlayerResponseJson(
             rawJson: String,
             videoId: String,
-            urlResolver: (JsonObject) -> String? = { o -> o["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } }
+            urlResolver: (JsonObject) -> String? = { o -> o["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } },
+            userAgent: String? = null
         ): VideoStreamDetails? {
             val root = runCatching { Json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
             val playability = root["playabilityStatus"] as? JsonObject
@@ -129,6 +130,10 @@ class InnerTubeAccountClient(
             if (status != "OK" && status != "LIVE_STREAM_OFFLINE") {
                 return null
             }
+
+            val vd = root["videoDetails"] as? JsonObject
+            val lengthSec = vd?.get("lengthSeconds")?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: -1L
+            val safeDur = if (lengthSec > 0) lengthSec else 1L
 
             val streamingData = root["streamingData"] as? JsonObject ?: return null
             val hlsUrl = streamingData["hlsManifestUrl"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
@@ -156,7 +161,8 @@ class InnerTubeAccountClient(
                         bitrate = bitrate,
                         mimeType = mime.ifBlank { "video/mp4" },
                         url = url,
-                        isVideoOnly = false
+                        isVideoOnly = false,
+                        userAgent = userAgent
                     )
                 )
             }
@@ -168,6 +174,7 @@ class InnerTubeAccountClient(
                 val mimeFull = obj["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 val mime = mimeFull.substringBefore(";")
                 val bitrate = obj["bitrate"]?.jsonPrimitive?.intOrNull ?: 0
+                val dashXml = buildDashManifestFromFormatJson(obj, url, safeDur)
                 if (mime.startsWith("audio/")) {
                     val audioTrack = obj["audioTrack"] as? JsonObject
                     val audioName = audioTrack?.get("displayName")?.jsonPrimitive?.contentOrNull
@@ -186,7 +193,9 @@ class InnerTubeAccountClient(
                             isAudioOnly = true,
                             audioTrackId = audioId,
                             audioTrackName = audioName,
-                            isOriginalAudio = isOriginal
+                            isOriginalAudio = isOriginal,
+                            dashManifest = dashXml,
+                            userAgent = userAgent
                         )
                     )
                 } else if (mime.startsWith("video/")) {
@@ -202,7 +211,9 @@ class InnerTubeAccountClient(
                             bitrate = bitrate,
                             mimeType = mime,
                             url = url,
-                            isVideoOnly = true
+                            isVideoOnly = true,
+                            dashManifest = dashXml,
+                            userAgent = userAgent
                         )
                     )
                 }
@@ -212,11 +223,9 @@ class InnerTubeAccountClient(
                 return null
             }
 
-            val vd = root["videoDetails"] as? JsonObject
             val title = vd?.get("title")?.jsonPrimitive?.contentOrNull.orEmpty()
             val channelName = vd?.get("author")?.jsonPrimitive?.contentOrNull.orEmpty()
             val channelId = vd?.get("channelId")?.jsonPrimitive?.contentOrNull.orEmpty()
-            val lengthSec = vd?.get("lengthSeconds")?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: -1L
             val viewCount = vd?.get("viewCount")?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: -1L
             val isLive = vd?.get("isLiveContent")?.jsonPrimitive?.contentOrNull == "true"
             val description = vd?.get("shortDescription")?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -245,6 +254,39 @@ class InnerTubeAccountClient(
                 hlsUrl = hlsUrl,
                 dashUrl = dashUrl
             )
+        }
+
+        private fun buildDashManifestFromFormatJson(obj: JsonObject, url: String, durationSec: Long): String? {
+            return runCatching {
+                val itagId = obj["itag"]?.jsonPrimitive?.intOrNull ?: return null
+                val initObj = obj["initRange"] as? JsonObject ?: return null
+                val indexObj = obj["indexRange"] as? JsonObject ?: return null
+                val initStart = initObj["start"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: return null
+                val initEnd = initObj["end"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: return null
+                val indexStart = indexObj["start"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: return null
+                val indexEnd = indexObj["end"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: return null
+                if (indexEnd <= 0) return null
+
+                val baseItag = org.schabi.newpipe.extractor.services.youtube.ItagItem.getItag(itagId)
+                val item = org.schabi.newpipe.extractor.services.youtube.ItagItem(baseItag)
+                item.setInitStart(initStart)
+                item.setInitEnd(initEnd)
+                item.setIndexStart(indexStart)
+                item.setIndexEnd(indexEnd)
+                obj["bitrate"]?.jsonPrimitive?.intOrNull?.let { item.setBitrate(it) }
+                obj["width"]?.jsonPrimitive?.intOrNull?.let { item.setWidth(it) }
+                obj["height"]?.jsonPrimitive?.intOrNull?.let { item.setHeight(it) }
+                obj["fps"]?.jsonPrimitive?.intOrNull?.let { item.setFps(it) }
+                obj["approxDurationMs"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()?.let { item.setApproxDurationMs(it) }
+                obj["contentLength"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()?.let { item.setContentLength(it) }
+                obj["audioSampleRate"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()?.let { item.setSampleRate(it) }
+                obj["audioChannels"]?.jsonPrimitive?.intOrNull?.let { item.setAudioChannels(it) }
+                val mimeFull = obj["mimeType"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                Regex("codecs=\"([^\"]+)\"").find(mimeFull)?.groupValues?.getOrNull(1)?.let { item.setCodec(it) }
+
+                org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeProgressiveDashManifestCreator
+                    .fromProgressiveStreamingUrl(url, item, durationSec.coerceAtLeast(1L))
+            }.getOrNull()
         }
 
         /** Resolves a stream URL, handling signatureCipher and throttling "n" parameter via NewPipe's JS player. */
@@ -491,76 +533,161 @@ class InnerTubeAccountClient(
         }.getOrNull()
     }
 
+    private data class PlayerClientProfile(
+        val label: String,
+        val clientName: String,
+        val clientVersion: String,
+        val clientId: String,
+        val userAgent: String,
+        val extraClientJson: String = "",
+        val extraContextJson: String = "",
+        val supportsCookies: Boolean = true,
+        val preferHls: Boolean = false
+    )
+
     /**
-     * Fetches playable streams AND watch-next recommendations using the signed-in session.
+     * Fetches playable streams AND watch-next recommendations using yt-dlp's late-2026
+     * non-POT / signed-in client matrix (TVHTML5 5.x Cobalt & Samsung Tizen ES5, WEB Safari HLS,
+     * WEB_EMBEDDED_PLAYER, and VISIONOS). Also works without cookies in Guest/Incognito mode.
      */
-    suspend fun getSignedInVideoDetails(videoId: String): Result<VideoStreamDetails> = withContext(Dispatchers.IO) {
-        val current = sessionStore.session.value
-            ?: return@withContext Result.failure(IllegalStateException("Not signed in"))
+    suspend fun getSignedInVideoDetails(
+        videoId: String,
+        allowCookies: Boolean = true
+    ): Result<VideoStreamDetails> = withContext(Dispatchers.IO) {
+        val current = if (allowCookies) sessionStore.session.value else null
 
         coroutineScope {
-            val nextDeferred = async { fetchWatchNext(videoId, current) }
+            val nextDeferred = if (current != null) {
+                async { fetchWatchNext(videoId, current) }
+            } else {
+                null
+            }
 
-            val clients = listOf(
-                Triple("ANDROID_VR", "1.60.19", "28"),
-                Triple("WEB_SAFARI", "1.0", "1"),
-                Triple("IOS", "20.10.4", "5"),
-                Triple("TVHTML5", TV_CLIENT_VERSION, "7"),
-                Triple("MWEB", MWEB_CLIENT_VERSION, "2"),
-                Triple("WEB", WEB_CLIENT_VERSION, "1")
+            val safariUa =
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)"
+            val tizenUa =
+                "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1"
+            val cobaltUa = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+            val visionOsUa = runCatching {
+                org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getVisionOsUserAgent(null)
+            }.getOrDefault(
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
             )
+
+            val profiles = buildList {
+                if (current != null) {
+                    add(
+                        PlayerClientProfile(
+                            label = "tv_downgraded",
+                            clientName = "TVHTML5",
+                            clientVersion = "5.20260707",
+                            clientId = "7",
+                            userAgent = cobaltUa,
+                            supportsCookies = true
+                        )
+                    )
+                }
+                add(
+                    PlayerClientProfile(
+                        label = "tv_samsung",
+                        clientName = "TVHTML5",
+                        clientVersion = "5.20260707",
+                        clientId = "7",
+                        userAgent = tizenUa,
+                        extraClientJson = ""","deviceMake":"Samsung","deviceModel":"UKS9800","osName":"Tizen","osVersion":"2.4.0","userAgent":"$tizenUa"""",
+                        supportsCookies = true
+                    )
+                )
+                if (current != null) {
+                    add(
+                        PlayerClientProfile(
+                            label = "web_safari",
+                            clientName = "WEB",
+                            clientVersion = "2.20260708.00.00",
+                            clientId = "1",
+                            userAgent = safariUa,
+                            extraClientJson = ""","userAgent":"$safariUa"""",
+                            supportsCookies = true,
+                            preferHls = true
+                        )
+                    )
+                    add(
+                        PlayerClientProfile(
+                            label = "web_embedded",
+                            clientName = "WEB_EMBEDDED_PLAYER",
+                            clientVersion = "2.20260708.00.00",
+                            clientId = "56",
+                            userAgent = safariUa,
+                            extraClientJson = ""","userAgent":"$safariUa"""",
+                            extraContextJson = ""","thirdParty":{"embedUrl":"https://www.reddit.com/"}""",
+                            supportsCookies = true
+                        )
+                    )
+                } else {
+                    add(
+                        PlayerClientProfile(
+                            label = "tv_downgraded_anon",
+                            clientName = "TVHTML5",
+                            clientVersion = "5.20260707",
+                            clientId = "7",
+                            userAgent = cobaltUa,
+                            supportsCookies = false
+                        )
+                    )
+                }
+                add(
+                    PlayerClientProfile(
+                        label = "visionos",
+                        clientName = "VISIONOS",
+                        clientVersion = "1.04",
+                        clientId = "101",
+                        userAgent = visionOsUa,
+                        extraClientJson = ""","deviceMake":"Apple","deviceModel":"RealityDevice17,1","osName":"visionOS","osVersion":"26.6.0.23O770"""",
+                        supportsCookies = false
+                    )
+                )
+            }
 
             val sigTimestamp = runCatching {
                 org.schabi.newpipe.extractor.services.youtube.YoutubeJavaScriptPlayerManager.getSignatureTimestamp(videoId)
             }.getOrNull()
             val resolver: (JsonObject) -> String? = { o -> resolveStreamUrl(o, videoId) }
-            var lastError = "Could not extract signed-in streams"
+            var lastError = "Could not extract playable streams"
             var resolved: VideoStreamDetails? = null
             var firstUnverified: VideoStreamDetails? = null
 
-            for ((clientName, clientVersion, clientId) in clients) {
-                val extraClient = when (clientName) {
-                    "ANDROID_VR" -> ""","deviceMake":"Oculus","deviceModel":"Quest 3","osName":"Android","osVersion":"12L","androidSdkVersion":32"""
-                    "IOS" -> ""","deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.3.2.22D82"""
-                    else -> ""
+            for (profile in profiles) {
+                val stsBlock = if (sigTimestamp != null && sigTimestamp > 0) {
+                    """"playbackContext":{"contentPlaybackContext":{"signatureTimestamp":$sigTimestamp}},"""
+                } else {
+                    ""
                 }
                 val payload = """
                     {
                       "context": {
                         "client": {
-                          "clientName": "$clientName",
-                          "clientVersion": "$clientVersion"$extraClient,
+                          "clientName": "${profile.clientName}",
+                          "clientVersion": "${profile.clientVersion}"${profile.extraClientJson},
                           "hl": "en",
                           "gl": "US"
-                        }
+                        }${profile.extraContextJson}
                       },
                       "videoId": "$videoId",
-                      "playbackContext": {"contentPlaybackContext": {"signatureTimestamp": ${sigTimestamp ?: 0}}},
+                      $stsBlock
                       "contentCheckOk": true,
                       "racyCheckOk": true
                     }
                 """.trimIndent()
 
-                val ua = if (clientName == "TVHTML5") {
-                    "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
-                } else if (clientName == "ANDROID_VR") {
-                    "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-                } else if (clientName == "IOS") {
-                    "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
-                } else if (clientName == "WEB_SAFARI") {
-                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15"
-                } else {
-                    OkHttpDownloader.USER_AGENT
-                }
-
                 val reqBuilder = Request.Builder()
                     .url(PLAYER_URL)
                     .post(payload.toRequestBody(JSON_MEDIA))
-                    .header("User-Agent", ua)
-                    .header("X-Youtube-Client-Name", clientId)
-                    .header("X-Youtube-Client-Version", clientVersion)
-                if (clientName != "ANDROID_VR" && clientName != "IOS") {
-                    // Native client must not carry web cookies/auth; web-style clients use the session.
+                    .header("User-Agent", profile.userAgent)
+                    .header("X-Goog-Api-Format-Version", "2")
+                    .header("X-Youtube-Client-Name", profile.clientId)
+                    .header("X-Youtube-Client-Version", profile.clientVersion)
+
+                if (profile.supportsCookies && current != null && current.cookieHeader.isNotBlank()) {
                     reqBuilder
                         .header("Origin", ORIGIN)
                         .header("Referer", "$ORIGIN/watch?v=$videoId")
@@ -569,39 +696,75 @@ class InnerTubeAccountClient(
                         .header("X-Origin", ORIGIN)
                         .header("X-Goog-AuthUser", "0")
                 }
-                val req = reqBuilder.build()
 
                 val parsed = runCatching {
-                    okHttpClient.newCall(req).execute().use { resp ->
+                    okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
                         if (!resp.isSuccessful) {
-                            lastError = "InnerTube $clientName HTTP ${resp.code}"
+                            lastError = "InnerTube ${profile.label} HTTP ${resp.code}"
                             return@use null
                         }
                         val body = resp.body?.string().orEmpty()
-                        val parsedBody = parsePlayerResponseJson(body, videoId, resolver)
+                        val parsedBody = parsePlayerResponseJson(body, videoId, resolver, profile.userAgent)
                         if (parsedBody == null) {
-                            val st = Regex("\"(?:status|reason)\"\\s*:\\s*\"([^\"]*)\"").findAll(body).take(2).joinToString(" / ") { it.groupValues[1] }
-                            lastError = "InnerTube $clientName: ${st.ifBlank { "no playable streams" }}"
+                            val st = Regex("\"(?:status|reason)\"\\s*:\\s*\"([^\"]*)\"")
+                                .findAll(body).take(2).joinToString(" / ") { it.groupValues[1] }
+                            lastError = "InnerTube ${profile.label}: ${st.ifBlank { "no playable streams" }}"
                         }
                         parsedBody
                     }
-                }.onFailure { lastError = "InnerTube $clientName: ${it.message}" }.getOrNull()
+                }.onFailure { lastError = "InnerTube ${profile.label}: ${it.message}" }.getOrNull()
 
                 if (parsed != null) {
-                    // Verify the stream is actually fetchable (googlevideo may 403 without a PO token).
-                    val probeUrl = (parsed.muxedStreams.firstOrNull() ?: parsed.audioStreams.firstOrNull()
+                    // Register user-agent for all extracted URLs
+                    (parsed.muxedStreams + parsed.videoOnlyStreams + parsed.audioStreams).forEach { opt ->
+                        io.sadaftube.app.player.YouTubePlaybackHttp.registerStreamUserAgent(opt.url, profile.userAgent)
+                    }
+
+                    // If HLS manifest is available and preferred (e.g. web_safari), probe HLS first since HLS doesn't require GVS PO Token
+                    val hlsOk = !parsed.hlsUrl.isNullOrBlank() && runCatching {
+                        val hr = Request.Builder()
+                            .url(parsed.hlsUrl)
+                            .header("User-Agent", profile.userAgent)
+                            .header("Origin", ORIGIN)
+                            .header("Referer", "$ORIGIN/")
+                            .build()
+                        okHttpClient.newCall(hr).execute().use { it.isSuccessful }
+                    }.getOrDefault(false)
+
+                    if (profile.preferHls && hlsOk) {
+                        resolved = parsed.copy(
+                            muxedStreams = emptyList(),
+                            videoOnlyStreams = emptyList(),
+                            audioStreams = emptyList()
+                        )
+                        break
+                    }
+
+                    val probeUrl = (parsed.muxedStreams.firstOrNull()
+                        ?: parsed.audioStreams.firstOrNull()
                         ?: parsed.videoOnlyStreams.firstOrNull())?.url
-                    val ok = probeUrl == null || runCatching {
-                        val probeUa = if (clientName == "TVHTML5") ua else ua
-                        val pr = Request.Builder().url(probeUrl).header("User-Agent", probeUa)
-                            .header("Range", "bytes=0-1").build()
-                        okHttpClient.newCall(pr).execute().use { r ->
-                            if (!r.isSuccessful) lastError = "InnerTube $clientName stream HTTP ${r.code}"
-                            r.isSuccessful
+
+                    val directOk = probeUrl != null && runCatching {
+                        val code = io.sadaftube.app.player.YouTubePlaybackHttp.probeStream(
+                            okHttpClient,
+                            probeUrl,
+                            profile.userAgent
+                        )
+                        if (code !in 200..299) {
+                            lastError = "InnerTube ${profile.label} stream HTTP $code"
                         }
-                    }.getOrDefault(true)
-                    if (ok) {
+                        code in 200..299
+                    }.getOrDefault(false)
+
+                    if (directOk) {
                         resolved = parsed
+                        break
+                    } else if (hlsOk) {
+                        resolved = parsed.copy(
+                            muxedStreams = emptyList(),
+                            videoOnlyStreams = emptyList(),
+                            audioStreams = emptyList()
+                        )
                         break
                     } else if (firstUnverified == null) {
                         firstUnverified = parsed
@@ -614,14 +777,18 @@ class InnerTubeAccountClient(
                 return@coroutineScope Result.failure(IllegalStateException(lastError))
             }
 
-            val watchNext = nextDeferred.await()
-            val merged = resolved.copy(
-                video = resolved.video.copy(
-                    channelAvatarUrl = resolved.video.channelAvatarUrl ?: watchNext.channelAvatarUrl
-                ),
-                likeCount = if (resolved.likeCount >= 0) resolved.likeCount else watchNext.likeCount,
-                relatedVideos = watchNext.relatedVideos.filter { it.id != videoId }
-            )
+            val watchNext = nextDeferred?.await()
+            val merged = if (watchNext != null) {
+                resolved.copy(
+                    video = resolved.video.copy(
+                        channelAvatarUrl = resolved.video.channelAvatarUrl ?: watchNext.channelAvatarUrl
+                    ),
+                    likeCount = if (resolved.likeCount >= 0) resolved.likeCount else watchNext.likeCount,
+                    relatedVideos = watchNext.relatedVideos.filter { it.id != videoId }
+                )
+            } else {
+                resolved
+            }
             Result.success(merged)
         }
     }

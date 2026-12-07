@@ -300,9 +300,8 @@ class YouTubeExtractorService(
             }
             if (primaryResult.isSuccess) return@withContext primaryResult
 
-            val canUseSignedIn = !isIncognitoProvider() && sessionProvider() != null && signedInStreamFallback != null
-            if (canUseSignedIn) {
-                val fallback = signedInStreamFallback!!.invoke(videoId)
+            if (signedInStreamFallback != null) {
+                val fallback = signedInStreamFallback.invoke(videoId)
                 if (fallback.isSuccess) {
                     val details = fallback.getOrThrow()
                     streamCache[details.video.id] = details
@@ -310,7 +309,7 @@ class YouTubeExtractorService(
                 }
                 val primaryMsg = primaryResult.exceptionOrNull()?.message.orEmpty()
                 return@withContext Result.failure(
-                    Exception("$primaryMsg\n[Signed-in fallback: ${fallback.exceptionOrNull()?.message}]",
+                    Exception("$primaryMsg\n[Fallback: ${fallback.exceptionOrNull()?.message}]",
                         primaryResult.exceptionOrNull())
                 )
             }
@@ -438,10 +437,17 @@ class YouTubeExtractorService(
                 )
             }
 
+        val safeDur = duration.coerceAtLeast(1L)
         val videoOnly = videoOnlyStreams
             .filter { !it.content.isNullOrBlank() }
             .mapIndexed { idx, s ->
                 val fpsSuffix = if (s.fps >= 50) "${s.fps}" else ""
+                val dashXml = s.itagItem?.let { itag ->
+                    runCatching {
+                        org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeProgressiveDashManifestCreator
+                            .fromProgressiveStreamingUrl(s.content, itag, safeDur)
+                    }.getOrNull()
+                }
                 StreamOption(
                     id = "vo_${idx}_${s.height}_${s.fps}",
                     label = "${s.height}p$fpsSuffix",
@@ -450,13 +456,20 @@ class YouTubeExtractorService(
                     bitrate = s.bitrate,
                     mimeType = s.format?.mimeType ?: "video/mp4",
                     url = s.content,
-                    isVideoOnly = true
+                    isVideoOnly = true,
+                    dashManifest = dashXml
                 )
             }
 
         val audios = audioStreams
             .filter { !it.content.isNullOrBlank() }
             .mapIndexed { idx, a ->
+                val dashXml = a.itagItem?.let { itag ->
+                    runCatching {
+                        org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeProgressiveDashManifestCreator
+                            .fromProgressiveStreamingUrl(a.content, itag, safeDur)
+                    }.getOrNull()
+                }
                 StreamOption(
                     id = "audio_${idx}_${a.averageBitrate}",
                     label = "${a.averageBitrate} kbps",
@@ -467,7 +480,8 @@ class YouTubeExtractorService(
                     audioTrackId = a.audioTrackId,
                     audioTrackName = a.audioTrackName,
                     audioLocale = a.audioLocale?.language,
-                    isOriginalAudio = a.audioTrackType == AudioTrackType.ORIGINAL || a.audioTrackType == null
+                    isOriginalAudio = a.audioTrackType == AudioTrackType.ORIGINAL || a.audioTrackType == null,
+                    dashManifest = dashXml
                 )
             }
 

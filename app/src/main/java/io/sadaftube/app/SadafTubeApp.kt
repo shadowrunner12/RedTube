@@ -69,7 +69,9 @@ class AppContainer(application: Application) {
             okHttpClient = okHttpClient,
             sessionProvider = { sessionStore.session.value },
             isIncognitoProvider = { isIncognitoActive },
-            signedInStreamFallback = { videoId -> accountClient.getSignedInVideoDetails(videoId) }
+            signedInStreamFallback = { videoId ->
+                accountClient.getSignedInVideoDetails(videoId, allowCookies = !isIncognitoActive)
+            }
         )
     }
 

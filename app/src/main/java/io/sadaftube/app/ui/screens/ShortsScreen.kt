@@ -89,8 +89,34 @@ fun ShortsScreen(
     var isPaused by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
+    val dashDataSourceFactory = remember(okHttpClient) {
+        OkHttpDataSource.Factory(
+            io.sadaftube.app.player.YouTubePlaybackHttp.buildClient(
+                okHttpClient,
+                rangeParameterEnabled = true,
+                rnParameterEnabled = true
+            )
+        ).setUserAgent(OkHttpDownloader.USER_AGENT)
+    }
+
     val dataSourceFactory = remember(okHttpClient) {
-        OkHttpDataSource.Factory(okHttpClient).setUserAgent(OkHttpDownloader.USER_AGENT)
+        OkHttpDataSource.Factory(
+            io.sadaftube.app.player.YouTubePlaybackHttp.buildClient(
+                okHttpClient,
+                rangeParameterEnabled = false,
+                rnParameterEnabled = true
+            )
+        ).setUserAgent(OkHttpDownloader.USER_AGENT)
+    }
+
+    val hlsDataSourceFactory = remember(okHttpClient) {
+        OkHttpDataSource.Factory(
+            io.sadaftube.app.player.YouTubePlaybackHttp.buildClient(
+                okHttpClient,
+                rangeParameterEnabled = false,
+                rnParameterEnabled = false
+            )
+        ).setUserAgent(OkHttpDownloader.USER_AGENT)
     }
 
     val shortsPlayer = remember {
@@ -183,7 +209,6 @@ fun ShortsScreen(
                     extractorService.getVideoDetails(current.id)
                         .onSuccess { details ->
                             val muxed = details.muxedStreams.maxByOrNull { it.height }
-                            val progressiveFactory = ProgressiveMediaSource.Factory(dataSourceFactory)
                             val videoOnly = details.videoOnlyStreams
                                 .filter { it.height in 360..1080 }
                                 .maxByOrNull { it.height }
@@ -191,16 +216,35 @@ fun ShortsScreen(
 
                             when {
                                 muxed != null -> {
-                                    val src = progressiveFactory.createMediaSource(MediaItem.fromUri(Uri.parse(muxed.url)))
+                                    val src = io.sadaftube.app.player.YouTubePlaybackHttp.createStreamMediaSource(
+                                        option = muxed,
+                                        mediaItem = MediaItem.fromUri(Uri.parse(muxed.url)),
+                                        dashDataSourceFactory = dashDataSourceFactory,
+                                        progressiveDataSourceFactory = dataSourceFactory
+                                    )
                                     shortsPlayer.setMediaSource(src)
                                 }
                                 videoOnly != null && audio != null -> {
-                                    val vSrc = progressiveFactory.createMediaSource(MediaItem.fromUri(Uri.parse(videoOnly.url)))
-                                    val aSrc = progressiveFactory.createMediaSource(MediaItem.fromUri(Uri.parse(audio.url)))
+                                    val vSrc = io.sadaftube.app.player.YouTubePlaybackHttp.createStreamMediaSource(
+                                        option = videoOnly,
+                                        mediaItem = MediaItem.fromUri(Uri.parse(videoOnly.url)),
+                                        dashDataSourceFactory = dashDataSourceFactory,
+                                        progressiveDataSourceFactory = dataSourceFactory
+                                    )
+                                    val aSrc = io.sadaftube.app.player.YouTubePlaybackHttp.createStreamMediaSource(
+                                        option = audio,
+                                        mediaItem = MediaItem.fromUri(Uri.parse(audio.url)),
+                                        dashDataSourceFactory = dashDataSourceFactory,
+                                        progressiveDataSourceFactory = dataSourceFactory
+                                    )
                                     shortsPlayer.setMediaSource(MergingMediaSource(vSrc, aSrc))
                                 }
                                 !details.hlsUrl.isNullOrBlank() -> {
-                                    shortsPlayer.setMediaItem(MediaItem.fromUri(details.hlsUrl))
+                                    val hlsSrc = io.sadaftube.app.player.YouTubePlaybackHttp.createHlsMediaSource(
+                                        mediaItem = MediaItem.fromUri(details.hlsUrl),
+                                        hlsDataSourceFactory = hlsDataSourceFactory
+                                    )
+                                    shortsPlayer.setMediaSource(hlsSrc)
                                 }
                                 else -> {
                                     activeShortError = "No playable stream found for Short"

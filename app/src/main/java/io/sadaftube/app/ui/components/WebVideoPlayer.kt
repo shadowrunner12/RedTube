@@ -1,7 +1,7 @@
 package io.sadaftube.app.ui.components
 
 import android.annotation.SuppressLint
-import android.net.Uri
+import android.graphics.Bitmap
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -17,15 +17,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 
 /**
- * Sandboxed YouTube Web/Embed fallback player used when direct googlevideo.com
- * streams return HTTP 403 (PO Token / SABR enforcement).
- *
- * Uses `loadDataWithBaseURL("https://<applicationId>", ...)` with
- * `strict-origin-when-cross-origin` referrer policy and explicit `origin` /
- * `widget_referrer` parameters so YouTube's embed identity verification
- * succeeds without Error 152-4 or Error 153. If a video creator disabled
- * embedding (Error 101/150/152), automatically falls back to `m.youtube.com`
- * formatted to fill the player surface cleanly.
+ * Sandboxed YouTube Web/IFrame fallback player modeled on `android-youtube-player` v13.1+:
+ * - Dynamically constructs the player via `YT.Player('youTubePlayerDOM', ...)` (never a static
+ *   `<iframe src="...">` tag, avoiding the race condition where `onError` misses early 152/153 errors).
+ * - Preserves the native WebView User-Agent so `User-Agent` and `Sec-CH-UA` client hints never mismatch.
+ * - Uses `loadDataWithBaseURL("https://<packageName>", ...)` with `origin` & `widget_referrer`
+ *   and `strict-origin-when-cross-origin`.
+ * - If any embed error fires (101, 150, 152, 153) or the iframe fails to initialize, immediately
+ *   falls back to `https://m.youtube.com/watch?v=...` styled full-bleed inside the 16:9 player box.
  *
  * Security notes:
  * - Zero JavaScript bridges (`addJavascriptInterface` is never called).
@@ -51,11 +50,9 @@ fun WebVideoPlayer(
         "$safeVideoId|$incognitoMode|$mobileWebMode|$loop"
     }
 
-    val embedHtml = remember(safeVideoId, appOrigin, loop) {
-        val loopParams = if (loop) "&loop=1&playlist=$safeVideoId" else ""
-        val embedSrc = "https://www.youtube-nocookie.com/embed/$safeVideoId" +
-            "?autoplay=1&playsinline=1&rel=0&modestbranding=1&fs=0&enablejsapi=1" +
-            "&origin=$appOrigin&widget_referrer=$appOrigin$loopParams"
+    val embedHtml = remember(safeVideoId, appOrigin, incognitoMode, loop) {
+        val host = if (incognitoMode) "https://www.youtube-nocookie.com" else "https://www.youtube.com"
+        val loopVars = if (loop) ", loop: 1, playlist: '$safeVideoId'" else ""
         """
         <!DOCTYPE html>
         <html>
@@ -65,45 +62,80 @@ fun WebVideoPlayer(
           <meta name="referrer" content="strict-origin-when-cross-origin">
           <style>
             html, body {
+              height: 100%;
+              width: 100%;
               margin: 0;
               padding: 0;
-              width: 100%;
-              height: 100%;
-              background-color: #000;
+              background-color: #000000;
               overflow: hidden;
-            }
-            #ytplayer {
               position: fixed;
-              inset: 0;
-              width: 100%;
-              height: 100%;
-              border: 0;
+            }
+            #youTubePlayerDOM, iframe {
+              width: 100% !important;
+              height: 100% !important;
+              border: 0 !important;
             }
           </style>
+          <script defer src="https://www.youtube.com/iframe_api"
+                  onerror="window.location.replace('https://m.youtube.com/watch?v=$safeVideoId')"></script>
         </head>
         <body>
-          <iframe
-            id="ytplayer"
-            src="$embedSrc"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-            referrerpolicy="strict-origin-when-cross-origin"
-            allowfullscreen>
-          </iframe>
+          <div id="youTubePlayerDOM"></div>
           <script>
-            var tag = document.createElement('script');
-            tag.src = 'https://www.youtube.com/iframe_api';
-            document.head.appendChild(tag);
+            var playerReady = false;
+            var fallbackTimer = setTimeout(function() {
+              if (!playerReady) {
+                window.location.replace('https://m.youtube.com/watch?v=$safeVideoId');
+              }
+            }, 6500);
+
             function onYouTubeIframeAPIReady() {
-              new YT.Player('ytplayer', {
-                events: {
-                  onReady: function(e) {
-                    try { e.target.playVideo(); } catch (_) {}
+              try {
+                new YT.Player('youTubePlayerDOM', {
+                  height: '100%',
+                  width: '100%',
+                  host: '$host',
+                  videoId: '$safeVideoId',
+                  playerVars: {
+                    autoplay: 1,
+                    controls: 1,
+                    enablejsapi: 1,
+                    fs: 0,
+                    playsinline: 1,
+                    rel: 0,
+                    iv_load_policy: 3,
+                    origin: '$appOrigin',
+                    widget_referrer: '$appOrigin'$loopVars
                   },
-                  onError: function(e) {
-                    window.location.replace('https://m.youtube.com/watch?v=$safeVideoId');
+                  events: {
+                    onReady: function(event) {
+                      playerReady = true;
+                      clearTimeout(fallbackTimer);
+                      var iframe = document.querySelector('iframe');
+                      if (iframe) {
+                        iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+                        iframe.setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share');
+                      }
+                      fallbackTimer = setTimeout(function() {
+                        window.location.replace('https://m.youtube.com/watch?v=$safeVideoId');
+                      }, 5500);
+                      try { event.target.playVideo(); } catch (_) {}
+                    },
+                    onStateChange: function(event) {
+                      if (event.data === 1 || event.data === 2 || event.data === 3) {
+                        clearTimeout(fallbackTimer);
+                      }
+                    },
+                    onError: function(err) {
+                      clearTimeout(fallbackTimer);
+                      window.location.replace('https://m.youtube.com/watch?v=$safeVideoId');
+                    }
                   }
-                }
-              });
+                });
+              } catch (e) {
+                clearTimeout(fallbackTimer);
+                window.location.replace('https://m.youtube.com/watch?v=$safeVideoId');
+              }
             }
           </script>
         </body>
@@ -111,42 +143,58 @@ fun WebVideoPlayer(
         """.trimIndent()
     }
 
-    val mobileCleanCssJs = remember {
+    val mobileCleanCssJs = remember(loop) {
+        val loopAttr = if (loop) "v.loop = true;" else ""
         """
         (function() {
-          if (!location.hostname.includes('youtube.com') || !location.pathname.startsWith('/watch')) return;
-          var id = 'redtube-clean-player';
-          if (!document.getElementById(id)) {
-            var s = document.createElement('style');
-            s.id = id;
-            s.textContent = `
-              html, body { overflow: hidden !important; background: #000 !important; margin: 0 !important; }
-              ytm-mobile-topbar-renderer, .mobile-topbar-header, ytm-pivot-bar-renderer,
-              ytm-single-column-watch-next-results-renderer, ytm-item-section-renderer,
-              ytm-slim-video-metadata-section-renderer, ytm-comments-entry-point-header-renderer,
-              ytm-companion-slot, .related-chips-slot-wrapper { display: none !important; }
-              #player-container-id, .player-size, #player, .html5-video-player {
-                position: fixed !important;
-                top: 0 !important;
-                left: 0 !important;
-                width: 100vw !important;
-                height: 100vh !important;
-                max-height: 100vh !important;
-                padding: 0 !important;
-                margin: 0 !important;
-                z-index: 9999 !important;
-                background: #000 !important;
+          if (!location.hostname.includes('youtube.com')) return;
+          if (!location.pathname.startsWith('/watch') && !location.pathname.startsWith('/shorts')) return;
+          function applyCleanPlayer() {
+            var id = 'redtube-clean-player';
+            if (!document.getElementById(id) && document.head) {
+              var s = document.createElement('style');
+              s.id = id;
+              s.textContent = `
+                html, body { overflow: hidden !important; background: #000 !important; margin: 0 !important; padding: 0 !important; }
+                ytm-mobile-topbar-renderer, .mobile-topbar-header, ytm-pivot-bar-renderer,
+                ytm-single-column-watch-next-results-renderer, ytm-item-section-renderer,
+                ytm-slim-video-metadata-section-renderer, ytm-comments-entry-point-header-renderer,
+                ytm-companion-slot, .related-chips-slot-wrapper, ytm-promoted-sparkles-web-renderer,
+                .ytp-OpenInApp, ytm-mealbar-promo-renderer { display: none !important; }
+                #player-container-id, .player-size, #player, .html5-video-player, ytm-shorts-player-renderer {
+                  position: fixed !important;
+                  top: 0 !important;
+                  left: 0 !important;
+                  width: 100vw !important;
+                  height: 100vh !important;
+                  max-height: 100vh !important;
+                  padding: 0 !important;
+                  margin: 0 !important;
+                  z-index: 9999 !important;
+                  background: #000 !important;
+                }
+                video {
+                  width: 100vw !important;
+                  height: 100vh !important;
+                  object-fit: contain !important;
+                }
+              `;
+              document.head.appendChild(s);
+            }
+            var v = document.querySelector('video');
+            if (v) {
+              $loopAttr
+              if (v.paused && !v.ended && v.readyState >= 2 && !window.__rtAutoPlayed) {
+                window.__rtAutoPlayed = true;
+                v.play().catch(function(){});
               }
-              video {
-                width: 100vw !important;
-                height: 100vh !important;
-                object-fit: contain !important;
-              }
-            `;
-            document.head.appendChild(s);
+            }
           }
-          var v = document.querySelector('video');
-          if (v && v.paused) { v.play().catch(function(){}); }
+          applyCleanPlayer();
+          if (!window.__rtObserver && document.documentElement) {
+            window.__rtObserver = new MutationObserver(applyCleanPlayer);
+            window.__rtObserver.observe(document.documentElement, { childList: true, subtree: true });
+          }
         })();
         """.trimIndent()
     }
@@ -164,13 +212,15 @@ fun WebVideoPlayer(
                 mediaPlaybackRequiresUserGesture = false
                 loadWithOverviewMode = true
                 useWideViewPort = true
+                cacheMode = WebSettings.LOAD_DEFAULT
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                // Standard mobile Chrome UA (without "; wv") for clean HTML5 playback.
-                userAgentString =
-                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
             }
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, !incognitoMode)
-            webChromeClient = WebChromeClient()
+            webChromeClient = object : WebChromeClient() {
+                override fun getDefaultVideoPoster(): Bitmap {
+                    return Bitmap.createBitmap(1, 1, Bitmap.Config.RGB_565)
+                }
+            }
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
@@ -203,9 +253,16 @@ fun WebVideoPlayer(
                     return !allowed
                 }
 
+                override fun onPageCommitVisible(view: WebView?, url: String?) {
+                    super.onPageCommitVisible(view, url)
+                    if (url != null && (url.contains("youtube.com/watch") || url.contains("youtube.com/shorts"))) {
+                        view?.evaluateJavascript(mobileCleanCssJs, null)
+                    }
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
-                    if (url != null && url.contains("youtube.com/watch")) {
+                    if (url != null && (url.contains("youtube.com/watch") || url.contains("youtube.com/shorts"))) {
                         view?.evaluateJavascript(mobileCleanCssJs, null)
                     }
                 }
@@ -238,7 +295,7 @@ fun WebVideoPlayer(
                         appOrigin,
                         embedHtml,
                         "text/html",
-                        "UTF-8",
+                        "utf-8",
                         null
                     )
                 }
