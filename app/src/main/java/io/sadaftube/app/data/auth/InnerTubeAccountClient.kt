@@ -502,6 +502,7 @@ class InnerTubeAccountClient(
             val nextDeferred = async { fetchWatchNext(videoId, current) }
 
             val clients = listOf(
+                Triple("ANDROID_VR", "1.60.19", "28"),
                 Triple("TVHTML5", TV_CLIENT_VERSION, "7"),
                 Triple("MWEB", MWEB_CLIENT_VERSION, "2"),
                 Triple("WEB", WEB_CLIENT_VERSION, "1")
@@ -515,12 +516,15 @@ class InnerTubeAccountClient(
             var resolved: VideoStreamDetails? = null
 
             for ((clientName, clientVersion, clientId) in clients) {
+                val extraClient = if (clientName == "ANDROID_VR")
+                    ""","deviceMake":"Oculus","deviceModel":"Quest 3","osName":"Android","osVersion":"12L","androidSdkVersion":32"""
+                else ""
                 val payload = """
                     {
                       "context": {
                         "client": {
                           "clientName": "$clientName",
-                          "clientVersion": "$clientVersion",
+                          "clientVersion": "$clientVersion"$extraClient,
                           "hl": "en",
                           "gl": "US"
                         }
@@ -534,23 +538,29 @@ class InnerTubeAccountClient(
 
                 val ua = if (clientName == "TVHTML5") {
                     "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+                } else if (clientName == "ANDROID_VR") {
+                    "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
                 } else {
                     OkHttpDownloader.USER_AGENT
                 }
 
-                val req = Request.Builder()
+                val reqBuilder = Request.Builder()
                     .url(PLAYER_URL)
                     .post(payload.toRequestBody(JSON_MEDIA))
                     .header("User-Agent", ua)
-                    .header("Origin", ORIGIN)
-                    .header("Referer", "$ORIGIN/watch?v=$videoId")
-                    .header("Cookie", current.cookieHeader)
-                    .header("Authorization", buildFullAuthHeader(current.cookieHeader, current.sapisid))
-                    .header("X-Origin", ORIGIN)
-                    .header("X-Goog-AuthUser", "0")
                     .header("X-Youtube-Client-Name", clientId)
                     .header("X-Youtube-Client-Version", clientVersion)
-                    .build()
+                if (clientName != "ANDROID_VR") {
+                    // Native VR client must not carry web cookies/auth; web-style clients use the session.
+                    reqBuilder
+                        .header("Origin", ORIGIN)
+                        .header("Referer", "$ORIGIN/watch?v=$videoId")
+                        .header("Cookie", current.cookieHeader)
+                        .header("Authorization", buildFullAuthHeader(current.cookieHeader, current.sapisid))
+                        .header("X-Origin", ORIGIN)
+                        .header("X-Goog-AuthUser", "0")
+                }
+                val req = reqBuilder.build()
 
                 val parsed = runCatching {
                     okHttpClient.newCall(req).execute().use { resp ->

@@ -82,6 +82,8 @@ class PlayerController(
             val ua = when {
                 req.url.host.endsWith("googlevideo.com") && client == "TVHTML5" ->
                     "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+                req.url.host.endsWith("googlevideo.com") && client == "ANDROID_VR" ->
+                    "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
                 req.url.host.endsWith("googlevideo.com") && client == "ANDROID" ->
                     "com.google.android.youtube/19.09.37 (Linux; U; Android 14) gzip"
                 req.url.host.endsWith("googlevideo.com") && client == "IOS" ->

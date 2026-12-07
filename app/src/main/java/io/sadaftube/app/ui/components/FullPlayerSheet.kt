@@ -353,7 +353,7 @@ fun FullPlayerOverlay(
             }
 
             if (!state.isFullscreen) {
-                if (state.errorMessage != null && state.streamDetails == null && !state.isOfflinePlayback) {
+                if (state.errorMessage != null && !state.isOfflinePlayback) {
                     ExtractorErrorState(
                         errorDetail = state.errorMessage,
                         onRetry = onRetry,
