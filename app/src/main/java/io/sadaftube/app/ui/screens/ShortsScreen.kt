@@ -111,6 +111,11 @@ fun ShortsScreen(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBufferingShort = playbackState == Player.STATE_BUFFERING
             }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                isBufferingShort = false
+                activeShortError = error.localizedMessage ?: "Playback error"
+            }
         }
         shortsPlayer.addListener(listener)
         onDispose {
@@ -334,12 +339,11 @@ fun ShortsScreen(
                                     }
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = BidiUtils.isolate(item.title),
+                                io.sadaftube.app.ui.theme.BidiTitleText(
+                                    text = item.title,
                                     style = MaterialTheme.typography.titleMedium,
                                     color = Color.White,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis
+                                    maxLines = 3
                                 )
                             }
                             IconButton(onClick = {

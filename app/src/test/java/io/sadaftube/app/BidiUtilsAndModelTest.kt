@@ -57,4 +57,12 @@ class BidiUtilsAndModelTest {
         assertEquals(listOf(1080, 720, 360), options.map { it.height })
         assertEquals("m720", options[1].id) // prefers muxed over video-only at same height & fps
     }
+
+    @Test
+    fun `isRtlText detects Farsi and mixed Farsi titles as RTL and English as LTR`() {
+        assertTrue(BidiUtils.isRtlText("آموزش کامل برنامه‌نویسی اندروید"))
+        assertTrue(BidiUtils.isRtlText("iPhone 17 بررسی کامل گوشی جدید"))
+        org.junit.Assert.assertFalse(BidiUtils.isRtlText("Android Jetpack Compose Tutorial 2026"))
+        org.junit.Assert.assertFalse(BidiUtils.isRtlText("100% Pure English Title"))
+    }
 }

@@ -68,7 +68,8 @@ class AppContainer(application: Application) {
         YouTubeExtractorService(
             okHttpClient = okHttpClient,
             sessionProvider = { sessionStore.session.value },
-            isIncognitoProvider = { isIncognitoActive }
+            isIncognitoProvider = { isIncognitoActive },
+            signedInStreamFallback = { videoId -> accountClient.getSignedInVideoDetails(videoId) }
         )
     }
 

@@ -24,6 +24,9 @@ import javax.crypto.spec.GCMParameterSpec
 data class GoogleSession(
     val cookieHeader: String,
     val sapisid: String,
+    val accountName: String? = null,
+    val accountHandle: String? = null,
+    val accountAvatarUrl: String? = null,
     val signedInAtMs: Long = System.currentTimeMillis()
 )
 
@@ -53,8 +56,38 @@ class EncryptedSessionStore(private val context: Context) {
         _session.value = loadSessionSync()
     }
 
-    suspend fun saveSession(cookieHeader: String, sapisid: String) = withContext(Dispatchers.IO) {
-        val model = GoogleSession(cookieHeader = cookieHeader, sapisid = sapisid)
+    suspend fun saveSession(
+        cookieHeader: String,
+        sapisid: String,
+        accountName: String? = null,
+        accountHandle: String? = null,
+        accountAvatarUrl: String? = null
+    ) = withContext(Dispatchers.IO) {
+        val model = GoogleSession(
+            cookieHeader = cookieHeader,
+            sapisid = sapisid,
+            accountName = accountName,
+            accountHandle = accountHandle,
+            accountAvatarUrl = accountAvatarUrl
+        )
+        writeModel(model)
+    }
+
+    suspend fun updateAccountProfile(
+        accountName: String?,
+        accountHandle: String?,
+        accountAvatarUrl: String?
+    ) = withContext(Dispatchers.IO) {
+        val current = _session.value ?: return@withContext
+        val updated = current.copy(
+            accountName = accountName ?: current.accountName,
+            accountHandle = accountHandle ?: current.accountHandle,
+            accountAvatarUrl = accountAvatarUrl ?: current.accountAvatarUrl
+        )
+        writeModel(updated)
+    }
+
+    private fun writeModel(model: GoogleSession) {
         val plaintext = json.encodeToString(model).toByteArray(Charsets.UTF_8)
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())

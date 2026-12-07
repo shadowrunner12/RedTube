@@ -136,4 +136,76 @@ class AuthAndInnerTubeTest {
         org.junit.Assert.assertFalse(io.sadaftube.app.data.extractor.OkHttpDownloader.isYouTubeWebHost("https://sponsor.ajay.app/api/skipSegments"))
         org.junit.Assert.assertFalse(io.sadaftube.app.data.extractor.OkHttpDownloader.isYouTubeWebHost("https://evil-youtube.com/watch"))
     }
+
+    @Test
+    fun `parseAccountProfileJson extracts name handle and avatar`() {
+        val json = """
+            {
+              "actions": [{
+                "openPopupAction": {
+                  "popup": {
+                    "multiPageMenuRenderer": {
+                      "header": {
+                        "activeAccountHeaderRenderer": {
+                          "accountName": { "simpleText": "Shadow Runner" },
+                          "channelHandle": { "simpleText": "@shadowrunner" },
+                          "accountPhoto": {
+                            "thumbnails": [
+                              { "url": "https://yt3.ggpht.com/avatar=s88" }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }]
+            }
+        """.trimIndent()
+        val profile = InnerTubeAccountClient.parseAccountProfileJson(json)
+        assertEquals("Shadow Runner", profile?.name)
+        assertEquals("@shadowrunner", profile?.handle)
+        assertEquals("https://yt3.ggpht.com/avatar=s88", profile?.avatarUrl)
+    }
+
+    @Test
+    fun `parsePlayerResponseJson extracts direct playable streams from signed-in response`() {
+        val json = """
+            {
+              "playabilityStatus": { "status": "OK" },
+              "videoDetails": {
+                "videoId": "dQw4w9WgXcQ",
+                "title": "Test Signed In Video",
+                "author": "Test Channel",
+                "channelId": "UC12345",
+                "lengthSeconds": "212",
+                "viewCount": "1000"
+              },
+              "streamingData": {
+                "formats": [
+                  {
+                    "url": "https://rr1.googlevideo.com/videoplayback?id=1",
+                    "height": 720,
+                    "fps": 30,
+                    "bitrate": 1500000,
+                    "mimeType": "video/mp4; codecs=\"avc1\"",
+                    "qualityLabel": "720p"
+                  }
+                ],
+                "adaptiveFormats": [
+                  {
+                    "url": "https://rr1.googlevideo.com/videoplayback?id=2",
+                    "bitrate": 128000,
+                    "mimeType": "audio/mp4; codecs=\"mp4a\""
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val details = InnerTubeAccountClient.parsePlayerResponseJson(json, "dQw4w9WgXcQ")
+        assertEquals("Test Signed In Video", details?.video?.title)
+        assertEquals(1, details?.muxedStreams?.size)
+        assertEquals(720, details?.muxedStreams?.first()?.height)
+        assertEquals(1, details?.audioStreams?.size)
+    }
 }

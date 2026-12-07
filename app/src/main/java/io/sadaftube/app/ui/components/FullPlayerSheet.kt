@@ -364,11 +364,10 @@ fun FullPlayerOverlay(
                     LazyColumn(modifier = Modifier.weight(1f)) {
                         item(key = "header") {
                             Column(modifier = Modifier.padding(16.dp)) {
-                                Text(
-                                    text = BidiUtils.isolate(video.title),
+                                io.sadaftube.app.ui.theme.BidiTitleText(
+                                    text = video.title,
                                     style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis
+                                    maxLines = 3
                                 )
                                 Spacer(modifier = Modifier.height(6.dp))
                                 val viewsText = if (video.viewCount >= 0) {

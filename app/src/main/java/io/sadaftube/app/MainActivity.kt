@@ -257,6 +257,12 @@ private fun SadafTubeRoot(
     val session by container.sessionStore.session.collectAsState()
     val isSignedIn = session != null && !settings.incognitoMode
 
+    LaunchedEffect(session?.sapisid, session?.accountName) {
+        if (session != null && session?.accountName.isNullOrBlank()) {
+            container.accountClient.fetchAndStoreAccountProfile()
+        }
+    }
+
     var downloadTarget by remember { mutableStateOf<VideoItem?>(null) }
 
     val tabs = buildList {
@@ -442,7 +448,7 @@ private fun SadafTubeRoot(
                         onDoubleTapSeekChange = { scope.launch { container.settingsRepository.setDoubleTapSeekSeconds(it) } },
                         onKeepScreenOnChange = { scope.launch { container.settingsRepository.setKeepScreenOn(it) } },
                         onClearStreamCache = { container.extractorService.clearCache() },
-                        isSignedIn = session != null,
+                        session = session,
                         onSignInClick = { navController.navigate(Routes.SIGN_IN) },
                         onSignOutClick = {
                             scope.launch {

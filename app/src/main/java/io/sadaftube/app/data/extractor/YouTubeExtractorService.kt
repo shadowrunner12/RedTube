@@ -44,8 +44,9 @@ data class FeedPage(
 
 class YouTubeExtractorService(
     okHttpClient: OkHttpClient,
-    sessionProvider: () -> io.sadaftube.app.data.auth.GoogleSession? = { null },
-    isIncognitoProvider: () -> Boolean = { false }
+    private val sessionProvider: () -> io.sadaftube.app.data.auth.GoogleSession? = { null },
+    private val isIncognitoProvider: () -> Boolean = { false },
+    private val signedInStreamFallback: (suspend (String) -> Result<VideoStreamDetails>)? = null
 ) {
     companion object {
         private val initialized = AtomicBoolean(false)
@@ -279,13 +280,25 @@ class YouTubeExtractorService(
                     return@withContext Result.success(cached)
                 }
             }
-            runCatching {
+            val primaryResult = runCatching {
                 val url = if (videoIdOrUrl.startsWith("http")) videoIdOrUrl else "https://www.youtube.com/watch?v=$videoId"
                 val info = StreamInfo.getInfo(ServiceList.YouTube, url)
                 val details = info.toVideoStreamDetails()
                 streamCache[details.video.id] = details
                 details
             }
+            if (primaryResult.isSuccess) return@withContext primaryResult
+
+            val canUseSignedIn = !isIncognitoProvider() && sessionProvider() != null && signedInStreamFallback != null
+            if (canUseSignedIn) {
+                val fallback = signedInStreamFallback!!.invoke(videoId)
+                if (fallback.isSuccess) {
+                    val details = fallback.getOrThrow()
+                    streamCache[details.video.id] = details
+                    return@withContext Result.success(details)
+                }
+            }
+            primaryResult
         }
 
     suspend fun prefetchVideo(videoId: String) {

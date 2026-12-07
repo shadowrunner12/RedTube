@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import io.sadaftube.app.R
 import io.sadaftube.app.domain.model.VideoItem
+import io.sadaftube.app.ui.theme.BidiTitleText
 import io.sadaftube.app.ui.theme.BidiUtils
 
 @Composable
@@ -40,7 +41,6 @@ fun VideoCard(
     onChannelClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val isolatedTitle = remember(video.title) { BidiUtils.isolate(video.title) }
     val isolatedChannel = remember(video.channelName) { BidiUtils.isolate(video.channelName) }
     val durationText = remember(video.durationSeconds) { BidiUtils.formatDuration(video.durationSeconds) }
     val viewsText = if (video.viewCount >= 0) {
@@ -120,12 +120,11 @@ fun VideoCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Text(
-                    text = isolatedTitle,
+                BidiTitleText(
+                    text = video.title,
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = 2
                 )
 
                 val metaParts = buildList {
@@ -153,7 +152,6 @@ fun CompactVideoRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isolatedTitle = remember(video.title) { BidiUtils.isolate(video.title) }
     val durationText = remember(video.durationSeconds) { BidiUtils.formatDuration(video.durationSeconds) }
 
     Row(
@@ -192,11 +190,10 @@ fun CompactVideoRow(
         }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = isolatedTitle,
+            BidiTitleText(
+                text = video.title,
                 style = MaterialTheme.typography.titleSmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                maxLines = 2
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(

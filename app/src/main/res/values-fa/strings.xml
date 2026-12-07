@@ -133,4 +133,7 @@
     <string name="loading_more">در حال بارگذاری ویدیوهای بیشتر…</string>
     <string name="seek_seconds_forward">+%1$d ثانیه</string>
     <string name="seek_seconds_backward">-%1$d ثانیه</string>
+    <string name="sign_out_confirm_title">خروج از حساب کاربری؟</string>
+    <string name="sign_out_confirm_body">آیا مطمئن هستید که می‌خواهید از حساب خود خارج شوید و نشست رمزنگاری‌شده از این دستگاه پاک شود؟</string>
+    <string name="sign_out_action">خروج</string>
 </resources>
