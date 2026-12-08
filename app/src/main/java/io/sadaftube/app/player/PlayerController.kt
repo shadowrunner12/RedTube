@@ -31,6 +31,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,6 +47,7 @@ import java.io.File
 data class PlayerUiState(
     val currentVideo: VideoItem? = null,
     val streamDetails: VideoStreamDetails? = null,
+    val relatedVideos: List<VideoItem> = emptyList(),
     val selectedQuality: StreamOption? = null,
     val audioOnlyMode: Boolean = false,
     val originalAudioLocked: Boolean = true,
@@ -54,7 +58,6 @@ data class PlayerUiState(
     val isLoading: Boolean = false,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
-    val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,
     val isExpanded: Boolean = false,
@@ -71,7 +74,8 @@ class PlayerController(
     private val extractorService: YouTubeExtractorService,
     private val sponsorBlockClient: SponsorBlockClient,
     private val dislikeClient: ReturnYouTubeDislikeClient,
-    private val libraryRepository: LibraryRepository
+    private val libraryRepository: LibraryRepository,
+    private val watchNextFallback: (suspend (String) -> List<VideoItem>)? = null
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -109,6 +113,10 @@ class PlayerController(
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
+    // Dedicated playback position flow so only MiniPlayerBar observes 1 Hz ticks (zero root/sheet recomposition storm)
+    private val _positionMs = MutableStateFlow(0L)
+    val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
+
     private var loadJob: Job? = null
     private var progressJob: Job? = null
     private var skipToastJob: Job? = null
@@ -122,12 +130,15 @@ class PlayerController(
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED && currentSettings.autoplayNext) {
-                    _uiState.value.streamDetails?.relatedVideos?.firstOrNull()?.let { playVideo(it) }
+                    val nextRel = _uiState.value.relatedVideos.firstOrNull()
+                        ?: _uiState.value.streamDetails?.relatedVideos?.firstOrNull()
+                    nextRel?.let { playVideo(it) }
                 }
+                val dur = exoPlayer.duration.coerceAtLeast(0L)
                 _uiState.update {
                     it.copy(
                         isBuffering = playbackState == Player.STATE_BUFFERING,
-                        durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                        durationMs = if (dur > 0L) dur else it.durationMs
                     )
                 }
             }
@@ -179,11 +190,14 @@ class PlayerController(
             while (isActive) {
                 if (exoPlayer.isPlaying) {
                     val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    _positionMs.value = pos
                     val dur = exoPlayer.duration.coerceAtLeast(0L)
-                    _uiState.update { it.copy(positionMs = pos, durationMs = dur) }
+                    if (dur > 0L && _uiState.value.durationMs != dur) {
+                        _uiState.update { it.copy(durationMs = dur) }
+                    }
 
-                    // SponsorBlock auto-skip check
-                    if (currentSettings.sponsorBlockEnabled) {
+                    // SponsorBlock auto-skip check (only when segments exist)
+                    if (currentSettings.sponsorBlockEnabled && _uiState.value.sponsorSegments.isNotEmpty()) {
                         val skipAction = sponsorBlockHandler.checkPosition(pos)
                         if (skipAction != null) {
                             exoPlayer.seekTo(skipAction.toPositionMs)
@@ -191,7 +205,7 @@ class PlayerController(
                         }
                     }
                 }
-                delay(350L)
+                delay(1000L)
             }
         }
     }
@@ -218,14 +232,62 @@ class PlayerController(
         }
     }
 
+    private suspend fun populateRelatedLikesOnce(items: List<VideoItem>) {
+        if (!currentSettings.showDislikes || currentSettings.incognitoMode || items.isEmpty()) return
+        if (_uiState.value.relatedLikes.isNotEmpty()) return
+        val map = coroutineScope {
+            items.take(6).map { rv ->
+                async(Dispatchers.IO) {
+                    val r = dislikeClient.getDislikes(rv.id)
+                    if (r != null && r.likes >= 0) rv.id to r.likes else null
+                }
+            }.awaitAll().filterNotNull().toMap()
+        }
+        if (map.isNotEmpty()) {
+            _uiState.update { it.copy(relatedLikes = it.relatedLikes + map) }
+        }
+    }
+
+    private suspend fun ensureRelatedVideosLoaded(video: VideoItem, existing: List<VideoItem>) {
+        if (existing.isNotEmpty()) {
+            _uiState.update { it.copy(relatedVideos = existing) }
+            populateRelatedLikesOnce(existing)
+            return
+        }
+        val fromWatchNext = runCatching {
+            watchNextFallback?.invoke(video.id).orEmpty()
+        }.getOrDefault(emptyList()).filter { it.id != video.id }
+
+        val resolvedList = if (fromWatchNext.isNotEmpty()) {
+            fromWatchNext
+        } else {
+            val query = video.channelName.ifBlank { video.title }.takeIf { it.isNotBlank() }
+            if (query != null) {
+                extractorService.search(query, musicOnly = false)
+                    .getOrNull()?.videos?.filter { it.id != video.id }.orEmpty()
+            } else emptyList()
+        }
+
+        if (resolvedList.isNotEmpty()) {
+            _uiState.update { state ->
+                if (state.currentVideo?.id == video.id && state.relatedVideos.isEmpty()) {
+                    state.copy(relatedVideos = resolvedList)
+                } else state
+            }
+            populateRelatedLikesOnce(resolvedList)
+        }
+    }
+
     fun playVideo(video: VideoItem, audioOnly: Boolean = false, expand: Boolean = true) {
         loadJob?.cancel()
         autoRefreshedVideoId = null
         sponsorBlockHandler.clear()
+        _positionMs.value = 0L
         _uiState.update {
             it.copy(
                 currentVideo = video,
                 streamDetails = null,
+                relatedVideos = emptyList(),
                 relatedLikes = emptyMap(),
                 selectedQuality = null,
                 audioOnlyMode = audioOnly,
@@ -236,7 +298,6 @@ class PlayerController(
                 isLoading = true,
                 isExpanded = expand,
                 errorMessage = null,
-                positionMs = 0L,
                 durationMs = (video.durationSeconds.coerceAtLeast(0L)) * 1000L
             )
         }
@@ -272,6 +333,7 @@ class PlayerController(
                     it.copy(
                         currentVideo = details.video,
                         streamDetails = details,
+                        relatedVideos = details.relatedVideos.ifEmpty { it.relatedVideos },
                         isLoading = false,
                         errorMessage = null
                     )
@@ -280,21 +342,8 @@ class PlayerController(
                     libraryRepository.recordWatch(details.video, incognitoMode = currentSettings.incognitoMode)
                 }
                 startBestStream(details, audioOnly = audioOnly, seekPositionMs = 0L)
-                if (currentSettings.showDislikes && !currentSettings.incognitoMode) {
-                    launch(Dispatchers.IO) {
-                        details.relatedVideos.take(12).forEach { rv ->
-                            val r = dislikeClient.getDislikes(rv.id)
-                            if (r != null && r.likes >= 0) {
-                                _uiState.update { it.copy(relatedLikes = it.relatedLikes + (rv.id to r.likes)) }
-                            }
-                        }
-                    }
-                }
-                // Prefetch next related video's metadata
-                details.relatedVideos.firstOrNull()?.let { nextVideo ->
-                    launch(Dispatchers.IO) {
-                        extractorService.prefetchVideo(nextVideo.id)
-                    }
+                launch(Dispatchers.IO) {
+                    ensureRelatedVideosLoaded(details.video, details.relatedVideos)
                 }
             }.onFailure { err ->
                 _uiState.update {
@@ -302,6 +351,10 @@ class PlayerController(
                         isLoading = false,
                         errorMessage = err.localizedMessage ?: "Failed to extract video"
                     )
+                }
+                // Even if direct stream extraction fails and WebPlayer fallback activates, always load Related Videos!
+                launch(Dispatchers.IO) {
+                    ensureRelatedVideosLoaded(video, emptyList())
                 }
             }
         }
@@ -315,17 +368,18 @@ class PlayerController(
             _uiState.update { it.copy(errorMessage = "Downloaded file not found") }
             return
         }
+        _positionMs.value = 0L
         _uiState.update {
             it.copy(
                 currentVideo = video,
                 streamDetails = null,
+                relatedVideos = emptyList(),
                 selectedQuality = null,
                 audioOnlyMode = audioOnly,
                 isOfflinePlayback = true,
                 isLoading = false,
                 isExpanded = true,
-                errorMessage = null,
-                positionMs = 0L
+                errorMessage = null
             )
         }
         val mediaItem = buildMediaItem(Uri.fromFile(file), video)
@@ -337,16 +391,30 @@ class PlayerController(
 
     fun retryCurrent() {
         val current = _uiState.value.currentVideo ?: return
+        val resumePos = exoPlayer.currentPosition.coerceAtLeast(_positionMs.value)
         loadJob?.cancel()
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
         loadJob = scope.launch {
             extractorService.getVideoDetails(current.id, forceRefresh = true)
                 .onSuccess { details ->
-                    _uiState.update { it.copy(currentVideo = details.video, streamDetails = details, isLoading = false) }
-                    startBestStream(details, audioOnly = _uiState.value.audioOnlyMode, seekPositionMs = _uiState.value.positionMs)
+                    _uiState.update {
+                        it.copy(
+                            currentVideo = details.video,
+                            streamDetails = details,
+                            relatedVideos = details.relatedVideos.ifEmpty { it.relatedVideos },
+                            isLoading = false
+                        )
+                    }
+                    startBestStream(details, audioOnly = _uiState.value.audioOnlyMode, seekPositionMs = resumePos)
+                    launch(Dispatchers.IO) {
+                        ensureRelatedVideosLoaded(details.video, details.relatedVideos)
+                    }
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(isLoading = false, errorMessage = err.localizedMessage ?: "Retry failed") }
+                    launch(Dispatchers.IO) {
+                        ensureRelatedVideosLoaded(current, _uiState.value.relatedVideos)
+                    }
                 }
         }
     }
@@ -486,8 +554,9 @@ class PlayerController(
     }
 
     fun seekTo(positionMs: Long) {
-        exoPlayer.seekTo(positionMs.coerceAtLeast(0L))
-        _uiState.update { it.copy(positionMs = positionMs.coerceAtLeast(0L)) }
+        val clamped = positionMs.coerceAtLeast(0L)
+        exoPlayer.seekTo(clamped)
+        _positionMs.value = clamped
     }
 
     fun seekBy(deltaMs: Long) {
@@ -519,6 +588,7 @@ class PlayerController(
         sponsorBlockHandler.clear()
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
+        _positionMs.value = 0L
         _uiState.value = PlayerUiState(originalAudioLocked = currentSettings.originalAudioLock)
     }
 

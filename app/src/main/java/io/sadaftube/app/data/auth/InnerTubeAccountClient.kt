@@ -29,22 +29,23 @@ data class AccountProfile(
     val avatarUrl: String? = null
 )
 
-private data class WatchNextMeta(
+data class WatchNextMeta(
     val relatedVideos: List<VideoItem> = emptyList(),
     val likeCount: Long = -1L,
     val channelAvatarUrl: String? = null
 )
 
 /**
- * Authenticated YouTube InnerTube client for:
+ * Authenticated & non-POT YouTube InnerTube client for:
  * 1. Account profile (avatar, display name, @handle/email) via /youtubei/v1/account/account_menu
  * 2. Signed-in Account Home, Subscriptions, and History feeds (videoRenderer + lockupViewModel)
- * 3. Signed-in video & Shorts stream extraction via /youtubei/v1/player + /youtubei/v1/next (recommendations)
+ * 3. Video & Shorts stream extraction via /youtubei/v1/player + QuackJS cipher/n solver + /youtubei/v1/next
  * 4. Like / Unlike video via /youtubei/v1/like/like and /youtubei/v1/like/removelike
  */
 class InnerTubeAccountClient(
     private val okHttpClient: OkHttpClient,
-    private val sessionStore: EncryptedSessionStore
+    private val sessionStore: EncryptedSessionStore,
+    private val cipherSolver: io.sadaftube.app.data.extractor.YouTubeCipherSolver? = null
 ) {
     companion object {
         private const val ORIGIN = "https://www.youtube.com"
@@ -54,10 +55,9 @@ class InnerTubeAccountClient(
         private const val ACCOUNT_MENU_URL = "https://www.youtube.com/youtubei/v1/account/account_menu?prettyPrint=false"
         private const val LIKE_URL = "https://www.youtube.com/youtubei/v1/like/like?prettyPrint=false"
         private const val REMOVE_LIKE_URL = "https://www.youtube.com/youtubei/v1/like/removelike?prettyPrint=false"
-        private const val WEB_CLIENT_VERSION = "2.20260401.01.00"
-        private const val MWEB_CLIENT_VERSION = "2.20260401.01.00"
-        private const val TV_CLIENT_VERSION = "7.20260401.12.00"
+        private const val WEB_CLIENT_VERSION = "2.20260708.00.00"
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+        private val DURATION_BADGE_REGEX = Regex("""^\d{1,2}:\d{2}(?::\d{2})?$""")
 
         private fun parseCookies(cookieHeader: String): Map<String, String> =
             cookieHeader.split(";")
@@ -125,6 +125,15 @@ class InnerTubeAccountClient(
             userAgent: String? = null
         ): VideoStreamDetails? {
             val root = runCatching { Json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
+            return parsePlayerResponseObject(root, videoId, urlResolver, userAgent)
+        }
+
+        internal fun parsePlayerResponseObject(
+            root: JsonObject,
+            videoId: String,
+            urlResolver: (JsonObject) -> String? = { o -> o["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } },
+            userAgent: String? = null
+        ): VideoStreamDetails? {
             val playability = root["playabilityStatus"] as? JsonObject
             val status = playability?.get("status")?.jsonPrimitive?.contentOrNull.orEmpty()
             if (status != "OK" && status != "LIVE_STREAM_OFFLINE") {
@@ -289,24 +298,6 @@ class InnerTubeAccountClient(
             }.getOrNull()
         }
 
-        /** Resolves a stream URL, handling signatureCipher and throttling "n" parameter via NewPipe's JS player. */
-        private fun resolveStreamUrl(obj: JsonObject, videoId: String): String? {
-            var url = obj["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-            if (url == null) {
-                val cipher = (obj["signatureCipher"] ?: obj["cipher"])?.jsonPrimitive?.contentOrNull ?: return null
-                val params = cipher.split("&").associate {
-                    val kv = it.split("=", limit = 2)
-                    java.net.URLDecoder.decode(kv[0], "UTF-8") to java.net.URLDecoder.decode(kv.getOrElse(1) { "" }, "UTF-8")
-                }
-                val base = params["url"] ?: return null
-                val sig = params["s"] ?: return null
-                val sp = params["sp"] ?: "signature"
-                val deob = runCatching { org.schabi.newpipe.extractor.services.youtube.YoutubeJavaScriptPlayerManager.deobfuscateSignature(videoId, sig) }.getOrNull() ?: return null
-                url = base + (if (base.contains("?")) "&" else "?") + sp + "=" + java.net.URLEncoder.encode(deob, "UTF-8")
-            }
-            return runCatching { org.schabi.newpipe.extractor.services.youtube.YoutubeJavaScriptPlayerManager.getUrlWithThrottlingParameterDeobfuscated(videoId, url!!) }.getOrDefault(url)
-        }
-
         internal fun parseVideosFromBrowseJson(rawJson: String): List<VideoItem> {
             val root = runCatching { Json.parseToJsonElement(rawJson) }.getOrNull() ?: return emptyList()
             val collected = LinkedHashMap<String, VideoItem>()
@@ -327,6 +318,28 @@ class InnerTubeAccountClient(
                 is JsonArray -> {
                     for (item in element) {
                         val found = findObjectByKey(item, key)
+                        if (found != null) return found
+                    }
+                }
+                else -> Unit
+            }
+            return null
+        }
+
+        private fun findDurationBadgeText(element: JsonElement?): String? {
+            when (element) {
+                is JsonObject -> {
+                    element["text"]?.jsonPrimitive?.contentOrNull?.trim()?.let { txt ->
+                        if (DURATION_BADGE_REGEX.matches(txt)) return txt
+                    }
+                    for ((_, value) in element) {
+                        val found = findDurationBadgeText(value)
+                        if (found != null) return found
+                    }
+                }
+                is JsonArray -> {
+                    for (item in element) {
+                        val found = findDurationBadgeText(item)
                         if (found != null) return found
                     }
                 }
@@ -387,12 +400,14 @@ class InnerTubeAccountClient(
             val viewText = rowTexts.firstOrNull { parseViewCount(it) >= 0 }
             val published = rowTexts.lastOrNull { it != channelName && it != viewText }.orEmpty()
 
-            val thumbSources = obj["contentImage"]?.jsonObject
+            val contentImage = obj["contentImage"]?.jsonObject
+            val thumbSources = contentImage
                 ?.get("thumbnailViewModel")?.jsonObject
                 ?.get("image")?.jsonObject
                 ?.get("sources") as? JsonArray
             val thumbUrl = thumbSources?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
                 ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+            val durationSec = findDurationBadgeText(contentImage)?.let { parseDurationSeconds(it) } ?: -1L
 
             val avatarUrl = meta["image"]?.jsonObject
                 ?.get("decoratedAvatarViewModel")?.jsonObject
@@ -418,6 +433,7 @@ class InnerTubeAccountClient(
                 channelUrl = if (channelId.isNotBlank()) "https://www.youtube.com/channel/$channelId" else "",
                 channelAvatarUrl = avatarUrl,
                 thumbnailUrl = thumbUrl,
+                durationSeconds = durationSec,
                 uploadDate = published,
                 viewCount = viewText?.let { parseViewCount(it) } ?: -1L
             )
@@ -533,6 +549,9 @@ class InnerTubeAccountClient(
         }.getOrNull()
     }
 
+    @Volatile
+    private var visionOsCooldownUntilMs: Long = 0L
+
     private data class PlayerClientProfile(
         val label: String,
         val clientName: String,
@@ -545,10 +564,44 @@ class InnerTubeAccountClient(
         val preferHls: Boolean = false
     )
 
+    private suspend fun parsePlayerResponseWithCipher(
+        rawJson: String,
+        videoId: String,
+        userAgent: String?
+    ): VideoStreamDetails? {
+        val root = runCatching { Json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
+        val playability = root["playabilityStatus"] as? JsonObject
+        val status = playability?.get("status")?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (status != "OK" && status != "LIVE_STREAM_OFFLINE") {
+            return null
+        }
+        val streamingData = root["streamingData"] as? JsonObject ?: return null
+        val allFormats = ArrayList<JsonObject>(36)
+        (streamingData["formats"] as? JsonArray)?.forEach { (it as? JsonObject)?.let(allFormats::add) }
+        (streamingData["adaptiveFormats"] as? JsonArray)?.forEach { (it as? JsonObject)?.let(allFormats::add) }
+
+        val solver = cipherSolver
+        if (solver == null || allFormats.isEmpty()) {
+            return parsePlayerResponseObject(root, videoId, userAgent = userAgent)
+        }
+        val resolvedUrls = solver.resolveFormatUrls(allFormats)
+        val urlMap = java.util.IdentityHashMap<JsonObject, String?>(allFormats.size)
+        for (i in allFormats.indices) {
+            urlMap[allFormats[i]] = resolvedUrls.getOrNull(i)
+        }
+        return parsePlayerResponseObject(
+            root = root,
+            videoId = videoId,
+            urlResolver = { obj -> urlMap[obj] },
+            userAgent = userAgent
+        )
+    }
+
     /**
-     * Fetches playable streams AND watch-next recommendations using yt-dlp's late-2026
-     * non-POT / signed-in client matrix (TVHTML5 5.x Cobalt & Samsung Tizen ES5, WEB Safari HLS,
-     * WEB_EMBEDDED_PLAYER, and VISIONOS). Also works without cookies in Guest/Incognito mode.
+     * Fetches playable streams AND watch-next recommendations using late-2026 non-POT
+     * InnerTube clients (`VISIONOS`, `TVHTML5_SIMPLY_EMBEDDED_PLAYER`, `TVHTML5` Samsung Tizen,
+     * `TVHTML5` Cobalt, `TVHTML5_SIMPLY` PS4, and `WEB` Safari HLS) paired with pure-Kotlin
+     * QuackJS signature & `n`-parameter deciphering (zero Mozilla Rhino, zero CPU overheating).
      */
     suspend fun getSignedInVideoDetails(
         videoId: String,
@@ -557,24 +610,59 @@ class InnerTubeAccountClient(
         val current = if (allowCookies) sessionStore.session.value else null
 
         coroutineScope {
-            val nextDeferred = if (current != null) {
-                async { fetchWatchNext(videoId, current) }
-            } else {
-                null
-            }
+            val nextDeferred = async { fetchWatchNext(videoId, current) }
 
-            val safariUa =
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)"
+            val visionOsUa =
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+            val ps4EmbedUa =
+                "Mozilla/5.0 (PlayStation; PlayStation 4/12.02) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Safari/605.1.15"
+            val ps4LeanbackUa =
+                "Mozilla/5.0 (PS4; Leanback Shell) Gecko/20100101 Firefox/65.0 LeanbackShell/01.00.01.75 Sony PS4/ (PS4, , no, CH)"
             val tizenUa =
                 "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1"
             val cobaltUa = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
-            val visionOsUa = runCatching {
-                org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getVisionOsUserAgent(null)
-            }.getOrDefault(
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
-            )
+            val safariUa =
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)"
 
+            val now = System.currentTimeMillis()
             val profiles = buildList {
+                if (now >= visionOsCooldownUntilMs) {
+                    add(
+                        PlayerClientProfile(
+                            label = "visionos",
+                            clientName = "VISIONOS",
+                            clientVersion = "1.02",
+                            clientId = "101",
+                            userAgent = visionOsUa,
+                            extraClientJson = ""","deviceMake":"Apple","deviceModel":"RealityDevice17,1","osName":"visionOS","osVersion":"26.5.23O471"""",
+                            supportsCookies = false
+                        )
+                    )
+                }
+                if (current != null) {
+                    add(
+                        PlayerClientProfile(
+                            label = "tv_simply_embed",
+                            clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+                            clientVersion = "2.0",
+                            clientId = "85",
+                            userAgent = ps4EmbedUa,
+                            extraContextJson = ""","thirdParty":{"embedUrl":"https://www.youtube.com/"}""",
+                            supportsCookies = true
+                        )
+                    )
+                }
+                add(
+                    PlayerClientProfile(
+                        label = "tv_tizen",
+                        clientName = "TVHTML5",
+                        clientVersion = "5.20260707",
+                        clientId = "7",
+                        userAgent = tizenUa,
+                        extraClientJson = ""","deviceMake":"Samsung","deviceModel":"SmartTV","osName":"Tizen","osVersion":"2.4.0","userAgent":"$tizenUa"""",
+                        supportsCookies = false
+                    )
+                )
                 if (current != null) {
                     add(
                         PlayerClientProfile(
@@ -589,13 +677,13 @@ class InnerTubeAccountClient(
                 }
                 add(
                     PlayerClientProfile(
-                        label = "tv_samsung",
-                        clientName = "TVHTML5",
-                        clientVersion = "5.20260707",
-                        clientId = "7",
-                        userAgent = tizenUa,
-                        extraClientJson = ""","deviceMake":"Samsung","deviceModel":"UKS9800","osName":"Tizen","osVersion":"2.4.0","userAgent":"$tizenUa"""",
-                        supportsCookies = true
+                        label = "tv_simply_ps4",
+                        clientName = "TVHTML5_SIMPLY",
+                        clientVersion = "1.1",
+                        clientId = "75",
+                        userAgent = ps4LeanbackUa,
+                        extraClientJson = ""","platform":"GAME_CONSOLE","osName":"PlayStation 4","deviceMake":"Sony","deviceModel":"PS4"""",
+                        supportsCookies = false
                     )
                 )
                 if (current != null) {
@@ -611,53 +699,21 @@ class InnerTubeAccountClient(
                             preferHls = true
                         )
                     )
-                    add(
-                        PlayerClientProfile(
-                            label = "web_embedded",
-                            clientName = "WEB_EMBEDDED_PLAYER",
-                            clientVersion = "2.20260708.00.00",
-                            clientId = "56",
-                            userAgent = safariUa,
-                            extraClientJson = ""","userAgent":"$safariUa"""",
-                            extraContextJson = ""","thirdParty":{"embedUrl":"https://www.reddit.com/"}""",
-                            supportsCookies = true
-                        )
-                    )
-                } else {
-                    add(
-                        PlayerClientProfile(
-                            label = "tv_downgraded_anon",
-                            clientName = "TVHTML5",
-                            clientVersion = "5.20260707",
-                            clientId = "7",
-                            userAgent = cobaltUa,
-                            supportsCookies = false
-                        )
-                    )
                 }
-                add(
-                    PlayerClientProfile(
-                        label = "visionos",
-                        clientName = "VISIONOS",
-                        clientVersion = "1.04",
-                        clientId = "101",
-                        userAgent = visionOsUa,
-                        extraClientJson = ""","deviceMake":"Apple","deviceModel":"RealityDevice17,1","osName":"visionOS","osVersion":"26.6.0.23O770"""",
-                        supportsCookies = false
-                    )
-                )
             }
 
-            val sigTimestamp = runCatching {
-                org.schabi.newpipe.extractor.services.youtube.YoutubeJavaScriptPlayerManager.getSignatureTimestamp(videoId)
-            }.getOrNull()
-            val resolver: (JsonObject) -> String? = { o -> resolveStreamUrl(o, videoId) }
+            var sigTimestamp: Int? = null
+            var sigTimestampLoaded = false
             var lastError = "Could not extract playable streams"
             var resolved: VideoStreamDetails? = null
             var firstUnverified: VideoStreamDetails? = null
 
             for (profile in profiles) {
-                val stsBlock = if (sigTimestamp != null && sigTimestamp > 0) {
+                if (profile.label != "visionos" && !sigTimestampLoaded) {
+                    sigTimestamp = cipherSolver?.getSignatureTimestamp()
+                    sigTimestampLoaded = true
+                }
+                val stsBlock = if (profile.label != "visionos" && sigTimestamp != null && sigTimestamp > 0) {
                     """"playbackContext":{"contentPlaybackContext":{"signatureTimestamp":$sigTimestamp}},"""
                 } else {
                     ""
@@ -697,22 +753,30 @@ class InnerTubeAccountClient(
                         .header("X-Goog-AuthUser", "0")
                 }
 
-                val parsed = runCatching {
+                val rawBody = runCatching {
                     okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
                         if (!resp.isSuccessful) {
                             lastError = "InnerTube ${profile.label} HTTP ${resp.code}"
                             return@use null
                         }
-                        val body = resp.body?.string().orEmpty()
-                        val parsedBody = parsePlayerResponseJson(body, videoId, resolver, profile.userAgent)
-                        if (parsedBody == null) {
-                            val st = Regex("\"(?:status|reason)\"\\s*:\\s*\"([^\"]*)\"")
-                                .findAll(body).take(2).joinToString(" / ") { it.groupValues[1] }
-                            lastError = "InnerTube ${profile.label}: ${st.ifBlank { "no playable streams" }}"
-                        }
-                        parsedBody
+                        resp.body?.string().orEmpty()
                     }
                 }.onFailure { lastError = "InnerTube ${profile.label}: ${it.message}" }.getOrNull()
+
+                val parsed = if (!rawBody.isNullOrBlank()) {
+                    val parsedBody = runCatching {
+                        parsePlayerResponseWithCipher(rawBody, videoId, profile.userAgent)
+                    }.onFailure { lastError = "InnerTube ${profile.label}: ${it.message}" }.getOrNull()
+                    if (parsedBody == null) {
+                        val st = Regex("\"(?:status|reason)\"\\s*:\\s*\"([^\"]*)\"")
+                            .findAll(rawBody).take(2).joinToString(" / ") { it.groupValues[1] }
+                        if (profile.label == "visionos" && st.contains("LOGIN_REQUIRED", ignoreCase = true)) {
+                            visionOsCooldownUntilMs = System.currentTimeMillis() + 10L * 60L * 1000L
+                        }
+                        lastError = "InnerTube ${profile.label}: ${st.ifBlank { "no playable streams" }}"
+                    }
+                    parsedBody
+                } else null
 
                 if (parsed != null) {
                     // Register user-agent for all extracted URLs
@@ -774,26 +838,29 @@ class InnerTubeAccountClient(
             if (resolved == null) resolved = firstUnverified
 
             if (resolved == null) {
+                nextDeferred.cancel()
                 return@coroutineScope Result.failure(IllegalStateException(lastError))
             }
 
-            val watchNext = nextDeferred?.await()
-            val merged = if (watchNext != null) {
-                resolved.copy(
-                    video = resolved.video.copy(
-                        channelAvatarUrl = resolved.video.channelAvatarUrl ?: watchNext.channelAvatarUrl
-                    ),
-                    likeCount = if (resolved.likeCount >= 0) resolved.likeCount else watchNext.likeCount,
-                    relatedVideos = watchNext.relatedVideos.filter { it.id != videoId }
-                )
-            } else {
-                resolved
-            }
+            val watchNext = nextDeferred.await()
+            val merged = resolved.copy(
+                video = resolved.video.copy(
+                    channelAvatarUrl = resolved.video.channelAvatarUrl ?: watchNext.channelAvatarUrl
+                ),
+                likeCount = if (resolved.likeCount >= 0) resolved.likeCount else watchNext.likeCount,
+                relatedVideos = watchNext.relatedVideos.filter { it.id != videoId }
+            )
             Result.success(merged)
         }
     }
 
-    private fun fetchWatchNext(videoId: String, session: GoogleSession): WatchNextMeta {
+    suspend fun getWatchNext(videoId: String, allowCookies: Boolean = true): WatchNextMeta =
+        withContext(Dispatchers.IO) {
+            val current = if (allowCookies) sessionStore.session.value else null
+            fetchWatchNext(videoId, current)
+        }
+
+    private fun fetchWatchNext(videoId: String, session: GoogleSession?): WatchNextMeta {
         val payload = """
             {
               "context": {
@@ -808,25 +875,28 @@ class InnerTubeAccountClient(
             }
         """.trimIndent()
 
-        val req = Request.Builder()
+        val reqBuilder = Request.Builder()
             .url(NEXT_URL)
             .post(payload.toRequestBody(JSON_MEDIA))
             .header("User-Agent", OkHttpDownloader.USER_AGENT)
             .header("Origin", ORIGIN)
             .header("Referer", "$ORIGIN/watch?v=$videoId")
-            .header("Cookie", session.cookieHeader)
-            .header("Authorization", buildFullAuthHeader(session.cookieHeader, session.sapisid))
             .header("X-Origin", ORIGIN)
-            .header("X-Goog-AuthUser", "0")
             .header("X-Youtube-Client-Name", "1")
             .header("X-Youtube-Client-Version", WEB_CLIENT_VERSION)
-            .build()
+
+        if (session != null && session.cookieHeader.isNotBlank()) {
+            reqBuilder
+                .header("Cookie", session.cookieHeader)
+                .header("Authorization", buildFullAuthHeader(session.cookieHeader, session.sapisid))
+                .header("X-Goog-AuthUser", "0")
+        }
 
         return runCatching {
-            okHttpClient.newCall(req).execute().use { resp ->
+            okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) return@use WatchNextMeta()
                 val body = resp.body?.string().orEmpty()
-                val videos = parseVideosFromBrowseJson(body)
+                val videos = parseVideosFromBrowseJson(body).filter { it.id != videoId }
                 val root = runCatching { Json.parseToJsonElement(body) }.getOrNull()
                 val ownerRenderer = root?.let { findObjectByKey(it, "videoOwnerRenderer") }
                 val avatar = ownerRenderer?.get("thumbnail")?.jsonObject?.get("thumbnails")?.jsonArray

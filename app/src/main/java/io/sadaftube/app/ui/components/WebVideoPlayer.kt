@@ -176,10 +176,7 @@ fun WebVideoPlayer(
             }
           }
           applyCleanPlayer();
-          if (!window.__rtObserver && document.documentElement) {
-            window.__rtObserver = new MutationObserver(applyCleanPlayer);
-            window.__rtObserver.observe(document.documentElement, { childList: true, subtree: true });
-          }
+          setTimeout(applyCleanPlayer, 900);
         })();
         """.trimIndent()
     }

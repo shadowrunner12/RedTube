@@ -35,3 +35,8 @@
 # Room
 -keep class * extends androidx.room.RoomDatabase
 -dontwarn androidx.room.paging.**
+
+# QuackJS pure-Kotlin cipher/n solver
+-keep class meow.nyx.quackjs.PlayerProgram { *; }
+-keep class meow.nyx.quackjs.PlayerHints { *; }
+

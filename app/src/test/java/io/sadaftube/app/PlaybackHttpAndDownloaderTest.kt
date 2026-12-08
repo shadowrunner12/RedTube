@@ -166,6 +166,14 @@ class PlaybackHttpAndDownloaderTest {
             videoId = "dQw4w9WgXcQ",
             userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
         )
+        assertEquals(
+            org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getVisionOsUserAgent(null),
+            YouTubePlaybackHttp.resolveUserAgent("https://rr1---sn-test.googlevideo.com/videoplayback?c=VISIONOS")
+        )
+        assertEquals(
+            "Mozilla/5.0 (PlayStation; PlayStation 4/12.02) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Safari/605.1.15",
+            YouTubePlaybackHttp.resolveUserAgent("https://rr1---sn-test.googlevideo.com/videoplayback?c=TVHTML5_SIMPLY_EMBEDDED_PLAYER")
+        )
         assertNotNull(details)
         assertEquals(1, details!!.audioStreams.size)
         val audio = details.audioStreams.first()
@@ -173,4 +181,50 @@ class PlaybackHttpAndDownloaderTest {
         assertTrue(audio.dashManifest!!.contains("<MPD"))
         assertEquals("Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version", audio.userAgent)
     }
+
+    @Test
+    fun `YouTubeCipherSolver resolves signatureCipher and transforms throttling n parameter via QuackJS without Rhino`() =
+        kotlinx.coroutines.test.runTest {
+            val syntheticPlayerJs = """
+                var _yt_player={};(function(g){
+                var sigFn=function(a,b,c){return c.split("").reverse().join("")};
+                g.UrlCls=function(u,f){this.j={}};
+                g.UrlCls.prototype.set=function(k,v){this.j[k]=v};
+                g.UrlCls.prototype.get=function(k){if(k==="n"&&this.j.n){this.set("n","ok_"+this.j.n.split("").reverse().join(""))}return this.j[k]};
+                })(_yt_player);
+            """.trimIndent()
+
+            val program = meow.nyx.quackjs.PlayerProgram.compile(
+                syntheticPlayerJs,
+                meow.nyx.quackjs.PlayerHints(
+                    signatureExpression = "sigFn(1,2,INPUT)",
+                    nClass = "UrlCls",
+                    signatureTimestamp = 20055
+                )
+            )
+            assertEquals(20055, program.signatureTimestamp)
+            assertEquals("FEDCBA", program.decipherSignature("ABCDEF"))
+            assertEquals("ok_987xyz", program.transformN("zyx789"))
+
+            val solver = io.sadaftube.app.data.extractor.YouTubeCipherSolver(
+                okHttpClient = OkHttpClient(),
+                cacheRootDir = java.io.File(System.getProperty("java.io.tmpdir"), "redtube_cipher_test")
+            )
+            val fmtJson = kotlinx.serialization.json.Json.parseToJsonElement(
+                """
+                {
+                  "itag": 18,
+                  "signatureCipher": "s=ABCDEF&sp=sig&url=https%3A%2F%2Frr1---sn-test.googlevideo.com%2Fvideoplayback%3Fitag%3D18%26n%3Dzyx789%26c%3DTVHTML5"
+                }
+                """.trimIndent()
+            ) as kotlinx.serialization.json.JsonObject
+
+            val resolved = solver.resolveFormatUrlsWithProgram(listOf(fmtJson, fmtJson), program)
+            assertEquals(2, resolved.size)
+            assertEquals(
+                "https://rr1---sn-test.googlevideo.com/videoplayback?itag=18&n=ok_987xyz&c=TVHTML5&sig=FEDCBA",
+                resolved[0]
+            )
+            assertEquals(resolved[0], resolved[1])
+        }
 }

@@ -201,11 +201,6 @@ fun ShortsScreen(
                     shortsPlayer.stop()
                     shortsPlayer.clearMediaItems()
 
-                    // Prefetch next Short in background
-                    shorts.getOrNull(pagerState.currentPage + 1)?.let { next ->
-                        launch(Dispatchers.IO) { extractorService.prefetchVideo(next.id) }
-                    }
-
                     extractorService.getVideoDetails(current.id)
                         .onSuccess { details ->
                             val muxed = details.muxedStreams.maxByOrNull { it.height }

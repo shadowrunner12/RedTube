@@ -679,6 +679,7 @@ fun SettingsScreen(
                     text = """
                         • RedTube — GPL-3.0
                         • NewPipeExtractor (v0.27.1) — GPL-3.0
+                        • QuackJS (v0.1.4, MetrolistGroup) — GPL-3.0
                         • AndroidX Compose, Media3, Room, DataStore, WorkManager, Navigation — Apache-2.0
                         • OkHttp (4.12.0) — Apache-2.0
                         • Coil 3 (3.1.0) — Apache-2.0

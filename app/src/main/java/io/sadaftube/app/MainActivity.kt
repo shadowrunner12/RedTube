@@ -319,6 +319,7 @@ private fun SadafTubeRoot(
                     ) {
                         MiniPlayerBar(
                             state = playerState,
+                            positionMsFlow = container.playerController.positionMs,
                             onExpand = { container.playerController.expandPlayer() },
                             onTogglePlayPause = { container.playerController.togglePlayPause() },
                             onClose = { container.playerController.closePlayer() }

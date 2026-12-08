@@ -57,8 +57,12 @@ object YouTubePlaybackHttp {
         val client = rawUrl.toHttpUrlOrNull()?.queryParameter("c")
         return when (client) {
             "VISIONOS" -> runCatching { YoutubeParsingHelper.getVisionOsUserAgent(null) }
-                .getOrDefault("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15")
+                .getOrDefault("Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15")
             "TVHTML5" -> "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+            "TVHTML5_SIMPLY_EMBEDDED_PLAYER" ->
+                "Mozilla/5.0 (PlayStation; PlayStation 4/12.02) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Safari/605.1.15"
+            "TVHTML5_SIMPLY" ->
+                "Mozilla/5.0 (PS4; Leanback Shell) Gecko/20100101 Firefox/65.0 LeanbackShell/01.00.01.75 Sony PS4/ (PS4, , no, CH)"
             "ANDROID" -> "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip"
             "IOS" -> "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
             else -> OkHttpDownloader.USER_AGENT
@@ -110,6 +114,7 @@ object YouTubePlaybackHttp {
                 val clientParam = req.url.queryParameter("c")
                 val isWebUrl = runCatching { YoutubeParsingHelper.isWebStreamingUrl(targetUrl) }.getOrDefault(false) ||
                     clientParam == "WEB" || clientParam == "MWEB" || clientParam == "TVHTML5" ||
+                    clientParam == "TVHTML5_SIMPLY_EMBEDDED_PLAYER" || clientParam == "TVHTML5_SIMPLY" ||
                     clientParam == "WEB_EMBEDDED_PLAYER" || clientParam == "WEB_REMIX"
 
                 fun buildAttempt(usePost: Boolean): Request {

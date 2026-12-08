@@ -135,7 +135,8 @@ fun FullPlayerOverlay(
 
     androidx.compose.runtime.LaunchedEffect(state.errorMessage, state.isOfflinePlayback, userForcedNative) {
         if (state.errorMessage != null && !state.isOfflinePlayback && !userForcedNative) {
-            exoPlayer.pause()
+            exoPlayer.stop()
+            exoPlayer.clearMediaItems()
             useWebPlayer = true
         }
     }
@@ -528,7 +529,8 @@ fun FullPlayerOverlay(
                                                 useWebPlayer = false
                                                 onRetry()
                                             } else {
-                                                exoPlayer.pause()
+                                                exoPlayer.stop()
+                                                exoPlayer.clearMediaItems()
                                                 useWebPlayer = true
                                             }
                                         },
@@ -604,7 +606,7 @@ fun FullPlayerOverlay(
                             HorizontalDivider()
                         }
 
-                        val related = state.streamDetails?.relatedVideos.orEmpty()
+                        val related = state.relatedVideos.ifEmpty { state.streamDetails?.relatedVideos.orEmpty() }
                         if (related.isNotEmpty()) {
                             item(key = "up_next_label") {
                                 Text(

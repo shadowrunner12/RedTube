@@ -36,8 +36,12 @@ class AppContainer(application: Application) {
         EncryptedSessionStore(application)
     }
 
+    val cipherSolver: io.sadaftube.app.data.extractor.YouTubeCipherSolver by lazy {
+        io.sadaftube.app.data.extractor.YouTubeCipherSolver(okHttpClient, application.cacheDir)
+    }
+
     val accountClient: InnerTubeAccountClient by lazy {
-        InnerTubeAccountClient(okHttpClient, sessionStore)
+        InnerTubeAccountClient(okHttpClient, sessionStore, cipherSolver)
     }
 
     val database: SadafDatabase by lazy {
@@ -98,7 +102,10 @@ class AppContainer(application: Application) {
             extractorService = extractorService,
             sponsorBlockClient = sponsorBlockClient,
             dislikeClient = dislikeClient,
-            libraryRepository = libraryRepository
+            libraryRepository = libraryRepository,
+            watchNextFallback = { videoId ->
+                accountClient.getWatchNext(videoId, allowCookies = !isIncognitoActive).relatedVideos
+            }
         )
     }
 }

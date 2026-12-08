@@ -291,6 +291,19 @@ class YouTubeExtractorService(
                     return@withContext Result.success(cached)
                 }
             }
+
+            // Fast pure-Kotlin QuackJS + InnerTube path (avoids Mozilla Rhino CPU heat and 3x HTML/player round-trips)
+            var fastError: Throwable? = null
+            if (signedInStreamFallback != null) {
+                val fastResult = signedInStreamFallback.invoke(videoId)
+                if (fastResult.isSuccess) {
+                    val details = fastResult.getOrThrow()
+                    streamCache[details.video.id] = details
+                    return@withContext Result.success(details)
+                }
+                fastError = fastResult.exceptionOrNull()
+            }
+
             val primaryResult = runCatching {
                 val url = if (videoIdOrUrl.startsWith("http")) videoIdOrUrl else "https://www.youtube.com/watch?v=$videoId"
                 val info = StreamInfo.getInfo(ServiceList.YouTube, url)
@@ -300,17 +313,10 @@ class YouTubeExtractorService(
             }
             if (primaryResult.isSuccess) return@withContext primaryResult
 
-            if (signedInStreamFallback != null) {
-                val fallback = signedInStreamFallback.invoke(videoId)
-                if (fallback.isSuccess) {
-                    val details = fallback.getOrThrow()
-                    streamCache[details.video.id] = details
-                    return@withContext Result.success(details)
-                }
+            if (fastError != null) {
                 val primaryMsg = primaryResult.exceptionOrNull()?.message.orEmpty()
                 return@withContext Result.failure(
-                    Exception("$primaryMsg\n[Fallback: ${fallback.exceptionOrNull()?.message}]",
-                        primaryResult.exceptionOrNull())
+                    Exception("${fastError.message}\n[Extractor: $primaryMsg]", fastError)
                 )
             }
             primaryResult
