@@ -568,7 +568,10 @@ private fun SadafTubeRoot(
                     if (isSignedIn) {
                         scope.launch { container.accountClient.setVideoLiked(videoId, liked) }
                     }
-                }
+                },
+                onSeekTo = { ms -> container.playerController.seekTo(ms) },
+                onLoadComments = { container.playerController.loadComments() },
+                onLoadMoreComments = { container.playerController.loadMoreComments() }
             )
         }
     }

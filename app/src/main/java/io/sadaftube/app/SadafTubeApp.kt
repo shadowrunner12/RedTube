@@ -18,9 +18,12 @@ import io.sadaftube.app.data.network.SponsorBlockClient
 import io.sadaftube.app.data.preferences.SettingsRepository
 import io.sadaftube.app.data.repository.LibraryRepository
 import io.sadaftube.app.player.PlayerController
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 import java.io.File
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 
 class AppContainer(application: Application) {
@@ -29,6 +32,12 @@ class AppContainer(application: Application) {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
+            // googlevideo links are tied to the IP that asked for them; trying IPv4 first keeps the
+            // player request and the stream request on the same address family
+            .dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> =
+                    Dns.SYSTEM.lookup(hostname).sortedBy { if (it is Inet4Address) 0 else 1 }
+            })
             .build()
     }
 

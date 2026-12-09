@@ -24,6 +24,7 @@ import io.sadaftube.app.data.network.SponsorBlockClient
 import io.sadaftube.app.data.network.SponsorSegment
 import io.sadaftube.app.data.repository.LibraryRepository
 import io.sadaftube.app.domain.model.AppSettings
+import io.sadaftube.app.domain.model.CommentItem
 import io.sadaftube.app.domain.model.StreamOption
 import io.sadaftube.app.domain.model.VideoItem
 import io.sadaftube.app.domain.model.VideoStreamDetails
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import org.schabi.newpipe.extractor.Page
 import java.io.File
 
 data class PlayerUiState(
@@ -52,6 +54,13 @@ data class PlayerUiState(
     val audioOnlyMode: Boolean = false,
     val originalAudioLocked: Boolean = true,
     val dislikeCount: Long = -1L,
+    val rydLikes: Long = -1L,
+    val comments: List<CommentItem> = emptyList(),
+    val commentsNextPage: Page? = null,
+    val commentsLoading: Boolean = false,
+    val commentsLoaded: Boolean = false,
+    val commentsDisabled: Boolean = false,
+    val commentsError: Boolean = false,
     val sponsorSegments: List<SponsorSegment> = emptyList(),
     val lastSkippedCategory: String? = null,
     val isOfflinePlayback: Boolean = false,
@@ -118,6 +127,7 @@ class PlayerController(
     val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
 
     private var loadJob: Job? = null
+    private var commentsJob: Job? = null
     private var progressJob: Job? = null
     private var skipToastJob: Job? = null
     private var currentSettings: AppSettings = AppSettings()
@@ -280,6 +290,7 @@ class PlayerController(
 
     fun playVideo(video: VideoItem, audioOnly: Boolean = false, expand: Boolean = true) {
         loadJob?.cancel()
+        commentsJob?.cancel()
         autoRefreshedVideoId = null
         sponsorBlockHandler.clear()
         _positionMs.value = 0L
@@ -292,6 +303,13 @@ class PlayerController(
                 selectedQuality = null,
                 audioOnlyMode = audioOnly,
                 dislikeCount = -1L,
+                rydLikes = -1L,
+                comments = emptyList(),
+                commentsNextPage = null,
+                commentsLoading = false,
+                commentsLoaded = false,
+                commentsDisabled = false,
+                commentsError = false,
                 sponsorSegments = emptyList(),
                 lastSkippedCategory = null,
                 isOfflinePlayback = false,
@@ -321,8 +339,13 @@ class PlayerController(
             if (currentSettings.showDislikes) {
                 launch(Dispatchers.IO) {
                     val ryd = dislikeClient.getDislikes(video.id)
-                    if (ryd != null && ryd.dislikes >= 0) {
-                        _uiState.update { it.copy(dislikeCount = ryd.dislikes) }
+                    if (ryd != null) {
+                        _uiState.update {
+                            it.copy(
+                                dislikeCount = if (ryd.dislikes >= 0) ryd.dislikes else it.dislikeCount,
+                                rydLikes = ryd.likes
+                            )
+                        }
                     }
                 }
             }
@@ -357,6 +380,61 @@ class PlayerController(
                     ensureRelatedVideosLoaded(video, emptyList())
                 }
             }
+        }
+    }
+
+    fun loadComments() {
+        val video = _uiState.value.currentVideo ?: return
+        val now = _uiState.value
+        if (now.commentsLoading || (now.commentsLoaded && !now.commentsError)) return
+        commentsJob?.cancel()
+        _uiState.update { it.copy(commentsLoading = true, commentsError = false) }
+        commentsJob = scope.launch {
+            extractorService.getComments(video.id)
+                .onSuccess { page ->
+                    _uiState.update { s ->
+                        if (s.currentVideo?.id != video.id) s else s.copy(
+                            comments = page.comments,
+                            commentsNextPage = page.nextPage,
+                            commentsDisabled = page.disabled,
+                            commentsLoading = false,
+                            commentsLoaded = true
+                        )
+                    }
+                }
+                .onFailure {
+                    _uiState.update { s ->
+                        if (s.currentVideo?.id != video.id) s else s.copy(
+                            commentsLoading = false,
+                            commentsLoaded = true,
+                            commentsError = true
+                        )
+                    }
+                }
+        }
+    }
+
+    fun loadMoreComments() {
+        val video = _uiState.value.currentVideo ?: return
+        val page = _uiState.value.commentsNextPage ?: return
+        if (_uiState.value.commentsLoading) return
+        _uiState.update { it.copy(commentsLoading = true) }
+        commentsJob = scope.launch {
+            extractorService.getMoreComments(video.id, page)
+                .onSuccess { more ->
+                    _uiState.update { s ->
+                        if (s.currentVideo?.id != video.id) s else s.copy(
+                            comments = s.comments + more.comments,
+                            commentsNextPage = more.nextPage,
+                            commentsLoading = false
+                        )
+                    }
+                }
+                .onFailure {
+                    _uiState.update { s ->
+                        if (s.currentVideo?.id != video.id) s else s.copy(commentsLoading = false, commentsNextPage = null)
+                    }
+                }
         }
     }
 
@@ -584,6 +662,7 @@ class PlayerController(
 
     fun closePlayer() {
         loadJob?.cancel()
+        commentsJob?.cancel()
         skipToastJob?.cancel()
         sponsorBlockHandler.clear()
         exoPlayer.stop()

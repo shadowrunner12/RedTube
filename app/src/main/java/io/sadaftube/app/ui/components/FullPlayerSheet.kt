@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -88,6 +89,8 @@ import io.sadaftube.app.R
 import io.sadaftube.app.data.repository.LibraryRepository
 import io.sadaftube.app.domain.model.AppSettings
 import io.sadaftube.app.domain.model.ChannelItem
+import io.sadaftube.app.domain.model.ChapterParser
+import io.sadaftube.app.domain.model.CommentItem
 import io.sadaftube.app.domain.model.StreamOption
 import io.sadaftube.app.domain.model.VideoItem
 import io.sadaftube.app.player.PlayerUiState
@@ -119,6 +122,9 @@ fun FullPlayerOverlay(
     onOpenSettings: () -> Unit,
     onSignIn: (() -> Unit)? = null,
     onToggleLike: ((String, Boolean) -> Unit)? = null,
+    onSeekTo: (Long) -> Unit = {},
+    onLoadComments: () -> Unit = {},
+    onLoadMoreComments: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val video = state.currentVideo ?: return
@@ -132,6 +138,7 @@ fun FullPlayerOverlay(
     var useWebPlayer by remember(video.id) { mutableStateOf(false) }
     var userForcedNative by remember(video.id) { mutableStateOf(false) }
     var mobileWebMode by remember(video.id) { mutableStateOf(false) }
+    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
 
     androidx.compose.runtime.LaunchedEffect(state.errorMessage, state.isOfflinePlayback, userForcedNative) {
         if (state.errorMessage != null && !state.isOfflinePlayback && !userForcedNative) {
@@ -169,10 +176,79 @@ fun FullPlayerOverlay(
                     Modifier.fillMaxWidth().aspectRatio(16f / 9f)
                 })
                     .background(Color.Black)
-                    .then(
-                        if (useWebPlayer) Modifier else Modifier
+
+            ) {
+                if (useWebPlayer && !state.isOfflinePlayback) {
+                    WebVideoPlayer(
+                        videoId = video.id,
+                        incognitoMode = settings.incognitoMode,
+                        mobileWebMode = mobileWebMode,
+                        keepScreenOn = settings.keepScreenOn,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (state.audioOnlyMode) {
+                    AsyncImage(
+                        model = video.thumbnailUrl,
+                        contentDescription = video.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.55f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = Icons.Rounded.Headphones,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(48.dp)
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = stringResource(R.string.audio_only),
+                                color = Color.White,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                    }
+                } else {
+                    AndroidView(
+                        factory = { ctx ->
+                            PlayerView(ctx).apply {
+                                player = exoPlayer
+                                useController = true
+                                keepScreenOn = settings.keepScreenOn
+                                setShowNextButton(false)
+                                setShowPreviousButton(false)
+                                playerViewRef = this
+                            }
+                        },
+                        update = { view ->
+                            if (view.player !== exoPlayer) {
+                                view.player = exoPlayer
+                            }
+                            view.keepScreenOn = settings.keepScreenOn
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                // Transparent layer above the PlayerView: the native view eats touches, so gestures live here
+                if (!useWebPlayer) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = 52.dp, bottom = 56.dp)
                     .pointerInput(video.id, settings.doubleTapSeekSeconds) {
                         detectTapGestures(
+                            onTap = {
+                                playerViewRef?.let { v ->
+                                    if (v.isControllerFullyVisible) v.hideController() else v.showController()
+                                }
+                            },
                             onDoubleTap = { offset ->
                                 val seekSec = settings.doubleTapSeekSeconds
                                 val isRightHalf = offset.x >= size.width / 2f
@@ -226,62 +302,6 @@ fun FullPlayerOverlay(
                             }
                         )
                     }
-                    )
-            ) {
-                if (useWebPlayer && !state.isOfflinePlayback) {
-                    WebVideoPlayer(
-                        videoId = video.id,
-                        incognitoMode = settings.incognitoMode,
-                        mobileWebMode = mobileWebMode,
-                        keepScreenOn = settings.keepScreenOn,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else if (state.audioOnlyMode) {
-                    AsyncImage(
-                        model = video.thumbnailUrl,
-                        contentDescription = video.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.55f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                imageVector = Icons.Rounded.Headphones,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(48.dp)
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = stringResource(R.string.audio_only),
-                                color = Color.White,
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                        }
-                    }
-                } else {
-                    AndroidView(
-                        factory = { ctx ->
-                            PlayerView(ctx).apply {
-                                player = exoPlayer
-                                useController = true
-                                keepScreenOn = settings.keepScreenOn
-                                setShowNextButton(false)
-                                setShowPreviousButton(false)
-                            }
-                        },
-                        update = { view ->
-                            if (view.player !== exoPlayer) {
-                                view.player = exoPlayer
-                            }
-                            view.keepScreenOn = settings.keepScreenOn
-                        },
-                        modifier = Modifier.fillMaxSize()
                     )
                 }
 
@@ -385,6 +405,10 @@ fun FullPlayerOverlay(
                         modifier = Modifier.weight(1f)
                     )
                 } else {
+                    val description = state.streamDetails?.description.orEmpty().trim()
+                    val chapters = remember(description, video.id) {
+                        ChapterParser.parse(description, state.streamDetails?.video?.durationSeconds ?: -1L)
+                    }
                     LazyColumn(modifier = Modifier.weight(1f)) {
                         item(key = "header") {
                             Column(modifier = Modifier.padding(16.dp)) {
@@ -494,7 +518,7 @@ fun FullPlayerOverlay(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.horizontalScroll(rememberScrollState())
                                 ) {
-                                    val baseLikes = state.streamDetails?.likeCount ?: -1L
+                                    val baseLikes = (state.streamDetails?.likeCount ?: -1L).takeIf { it >= 0 } ?: state.rydLikes
                                     val displayLikes = if (baseLikes >= 0) baseLikes + if (isLiked) 1 else 0 else -1L
                                     FilterChip(
                                         selected = isLiked,
@@ -604,6 +628,104 @@ fun FullPlayerOverlay(
                                 }
                             }
                             HorizontalDivider()
+                        }
+
+                        if (description.isNotEmpty()) {
+                            item(key = "description") {
+                                var expanded by remember(video.id) { mutableStateOf(false) }
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                                        .clickable { expanded = !expanded }
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Text(
+                                            text = stringResource(R.string.description_label),
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = description,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = if (expanded) Int.MAX_VALUE else 3,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (chapters.isNotEmpty()) {
+                            item(key = "chapters") {
+                                var open by remember(video.id) { mutableStateOf(false) }
+                                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                                    TextButton(onClick = { open = !open }) {
+                                        Text(stringResource(R.string.chapters_label, chapters.size))
+                                    }
+                                    if (open) {
+                                        chapters.forEach { chapter ->
+                                            ListItem(
+                                                headlineContent = { Text(chapter.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                                                leadingContent = { Text(BidiUtils.ltr(ChapterParser.format(chapter.startMs))) },
+                                                modifier = Modifier.clickable { onSeekTo(chapter.startMs) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item(key = "comments_header") {
+                            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                Text(
+                                    text = stringResource(R.string.comments_label),
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                when {
+                                    state.commentsLoading && state.comments.isEmpty() -> {
+                                        CircularProgressIndicator(modifier = Modifier.padding(vertical = 12.dp).size(24.dp))
+                                    }
+                                    state.commentsDisabled -> {
+                                        Text(
+                                            text = stringResource(R.string.comments_disabled),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    state.commentsError -> {
+                                        Text(
+                                            text = stringResource(R.string.comments_failed),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        TextButton(onClick = onLoadComments) { Text(stringResource(R.string.retry)) }
+                                    }
+                                    !state.commentsLoaded -> {
+                                        TextButton(onClick = onLoadComments) { Text(stringResource(R.string.show_comments)) }
+                                    }
+                                }
+                            }
+                        }
+                        itemsIndexed(state.comments, key = { index, comment -> "c$index-${comment.id}" }) { _, comment ->
+                            CommentRow(comment)
+                        }
+                        if (state.commentsNextPage != null && state.comments.isNotEmpty()) {
+                            item(key = "comments_more") {
+                                if (state.commentsLoading) {
+                                    CircularProgressIndicator(modifier = Modifier.padding(16.dp).size(24.dp))
+                                } else {
+                                    TextButton(
+                                        onClick = onLoadMoreComments,
+                                        modifier = Modifier.padding(horizontal = 8.dp)
+                                    ) { Text(stringResource(R.string.load_more_comments)) }
+                                }
+                            }
+                        }
+                        if (state.comments.isNotEmpty()) {
+                            item(key = "comments_end") { HorizontalDivider(modifier = Modifier.padding(top = 8.dp)) }
                         }
 
                         val related = state.relatedVideos.ifEmpty { state.streamDetails?.relatedVideos.orEmpty() }
@@ -740,6 +862,57 @@ fun FullPlayerOverlay(
                 }
             }
             Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun CommentRow(comment: CommentItem) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+        if (!comment.avatarUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = comment.avatarUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            )
+        } else {
+            Spacer(modifier = Modifier.size(32.dp))
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            val header = listOfNotNull(
+                BidiUtils.isolate(comment.author).takeIf { comment.author.isNotBlank() },
+                comment.date.takeIf { it.isNotBlank() }
+            ).joinToString(" • ")
+            Text(
+                text = header,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(text = comment.text, style = MaterialTheme.typography.bodyMedium)
+            val meta = listOfNotNull(
+                comment.likes.takeIf { it > 0 }?.let { "\uD83D\uDC4D ${BidiUtils.formatCount(it.toLong())}" },
+                comment.replyCount.takeIf { it > 0 }?.let { "\u21A9 ${BidiUtils.formatCount(it.toLong())}" }
+            ).joinToString("   ")
+            if (meta.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

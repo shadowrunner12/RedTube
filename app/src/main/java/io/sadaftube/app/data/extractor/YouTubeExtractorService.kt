@@ -1,6 +1,7 @@
 package io.sadaftube.app.data.extractor
 
 import io.sadaftube.app.domain.model.ChannelItem
+import io.sadaftube.app.domain.model.CommentItem
 import io.sadaftube.app.domain.model.StreamOption
 import io.sadaftube.app.domain.model.VideoItem
 import io.sadaftube.app.domain.model.VideoStreamDetails
@@ -13,10 +14,13 @@ import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.channel.ChannelInfo
 import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
+import org.schabi.newpipe.extractor.comments.CommentsInfo
+import org.schabi.newpipe.extractor.comments.CommentsInfoItem
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.AudioTrackType
+import org.schabi.newpipe.extractor.stream.Description
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
@@ -43,6 +47,12 @@ data class ChannelDetails(
     val shorts: List<VideoItem> = emptyList(),
     val livestreams: List<VideoItem> = emptyList(),
     val playlists: List<ChannelPlaylistItem> = emptyList()
+)
+
+data class CommentsPage(
+    val comments: List<CommentItem>,
+    val nextPage: Page? = null,
+    val disabled: Boolean = false
 )
 
 data class FeedPage(
@@ -321,6 +331,48 @@ class YouTubeExtractorService(
             }
             primaryResult
         }
+
+    suspend fun getComments(videoId: String): Result<CommentsPage> = withContext(Dispatchers.IO) {
+        runCatching {
+            val info = CommentsInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId")
+            CommentsPage(
+                comments = info.relatedItems.map { it.toCommentItem() },
+                nextPage = info.nextPage,
+                disabled = info.isCommentsDisabled
+            )
+        }
+    }
+
+    suspend fun getMoreComments(videoId: String, page: Page): Result<CommentsPage> = withContext(Dispatchers.IO) {
+        runCatching {
+            val next = CommentsInfo.getMoreItems(
+                ServiceList.YouTube,
+                "https://www.youtube.com/watch?v=$videoId",
+                page
+            )
+            CommentsPage(comments = next.items.map { it.toCommentItem() }, nextPage = next.nextPage)
+        }
+    }
+
+    private fun CommentsInfoItem.toCommentItem(): CommentItem {
+        val body = commentText
+        val raw = body?.content.orEmpty()
+        val text = if (body != null && body.type == Description.HTML) {
+            androidx.core.text.HtmlCompat.fromHtml(raw, androidx.core.text.HtmlCompat.FROM_HTML_MODE_LEGACY)
+                .toString().trim()
+        } else raw
+        return CommentItem(
+            id = commentId.orEmpty(),
+            author = uploaderName.orEmpty(),
+            avatarUrl = uploaderAvatars.maxByOrNull { it.width }?.url,
+            text = text,
+            likes = likeCount,
+            date = textualUploadDate.orEmpty(),
+            replyCount = replyCount,
+            pinned = isPinned,
+            byUploader = isChannelOwner
+        )
+    }
 
     suspend fun prefetchVideo(videoId: String) {
         val cached = streamCache[videoId]

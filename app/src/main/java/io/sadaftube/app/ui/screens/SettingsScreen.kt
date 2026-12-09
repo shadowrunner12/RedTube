@@ -433,25 +433,22 @@ fun SettingsScreen(
             )
             if (settings.sponsorBlockEnabled) {
                 val allCategories = listOf("sponsor", "selfpromo", "interaction", "intro", "outro")
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                ) {
-                    allCategories.forEach { cat ->
-                        val selected = cat in settings.sponsorBlockCategories
-                        FilterChip(
-                            selected = selected,
-                            onClick = {
-                                val next = if (selected) {
-                                    settings.sponsorBlockCategories - cat
-                                } else {
-                                    settings.sponsorBlockCategories + cat
+                allCategories.forEach { cat ->
+                    val selected = cat in settings.sponsorBlockCategories
+                    ListItem(
+                        headlineContent = { Text(stringResource(sponsorCategoryLabel(cat))) },
+                        trailingContent = {
+                            Switch(
+                                checked = selected,
+                                onCheckedChange = { on ->
+                                    onSponsorBlockCategoriesChange(
+                                        if (on) settings.sponsorBlockCategories + cat
+                                        else settings.sponsorBlockCategories - cat
+                                    )
                                 }
-                                onSponsorBlockCategoriesChange(next)
-                            },
-                            label = { Text(cat) }
-                        )
-                    }
+                            )
+                        }
+                    )
                 }
             }
 
@@ -739,4 +736,12 @@ private fun SectionHeader(title: String) {
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
     )
+}
+
+private fun sponsorCategoryLabel(category: String): Int = when (category) {
+    "selfpromo" -> R.string.sb_cat_selfpromo
+    "interaction" -> R.string.sb_cat_interaction
+    "intro" -> R.string.sb_cat_intro
+    "outro" -> R.string.sb_cat_outro
+    else -> R.string.sb_cat_sponsor
 }

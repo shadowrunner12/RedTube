@@ -164,4 +164,16 @@
     <string name="forget_saved_account">حذف حساب</string>
     <string name="sign_out_confirm_saved_body">خروج به حالت مهمان؟ حساب رمزنگاری‌شده شما روی دستگاه ذخیره می‌ماند تا بدون رفتن به صفحه گوگل دوباره وارد شوید.</string>
     <string name="quick_signed_in_toast">ورود فوری انجام شد</string>
+    <string name="description_label">توضیحات</string>
+    <string name="chapters_label">فصل‌ها (%1$d)</string>
+    <string name="comments_label">نظرات</string>
+    <string name="show_comments">نمایش نظرات</string>
+    <string name="load_more_comments">نمایش بیشتر</string>
+    <string name="comments_disabled">نظرات این ویدیو بسته است</string>
+    <string name="comments_failed">بارگذاری نظرات ناموفق بود</string>
+    <string name="sb_cat_sponsor">اسپانسر</string>
+    <string name="sb_cat_selfpromo">تبلیغ شخصی</string>
+    <string name="sb_cat_interaction">یادآوری لایک و سابسکرایب</string>
+    <string name="sb_cat_intro">اینترو</string>
+    <string name="sb_cat_outro">اوترو و کارت‌های پایانی</string>
 </resources>

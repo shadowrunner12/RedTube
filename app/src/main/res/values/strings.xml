@@ -164,4 +164,16 @@
     <string name="forget_saved_account">Forget</string>
     <string name="sign_out_confirm_saved_body">Switch to Guest mode? Your encrypted account stays saved on this device so you can sign back in with one tap.</string>
     <string name="quick_signed_in_toast">Signed in from saved account</string>
+    <string name="description_label">Description</string>
+    <string name="chapters_label">Chapters (%1$d)</string>
+    <string name="comments_label">Comments</string>
+    <string name="show_comments">Show comments</string>
+    <string name="load_more_comments">Load more</string>
+    <string name="comments_disabled">Comments are turned off for this video</string>
+    <string name="comments_failed">Could not load comments</string>
+    <string name="sb_cat_sponsor">Sponsors</string>
+    <string name="sb_cat_selfpromo">Self-promotion</string>
+    <string name="sb_cat_interaction">Like / subscribe reminders</string>
+    <string name="sb_cat_intro">Intro</string>
+    <string name="sb_cat_outro">Outro and end cards</string>
 </resources>
