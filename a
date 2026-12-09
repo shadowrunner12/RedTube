@@ -1,0 +1,183 @@
+[1mdiff --git a/app/src/main/java/io/sadaftube/app/data/auth/InnerTubeAccountClient.kt b/app/src/main/java/io/sadaftube/app/data/auth/InnerTubeAccountClient.kt[m
+[1mindex c99fa36..a053763 100644[m
+[1m--- a/app/src/main/java/io/sadaftube/app/data/auth/InnerTubeAccountClient.kt[m
+[1m+++ b/app/src/main/java/io/sadaftube/app/data/auth/InnerTubeAccountClient.kt[m
+[36m@@ -21,6 +21,7 @@[m [mimport okhttp3.MediaType.Companion.toMediaType[m
+ import okhttp3.OkHttpClient[m
+ import okhttp3.Request[m
+ import okhttp3.RequestBody.Companion.toRequestBody[m
+[32m+[m[32mimport org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper[m
+ import java.security.MessageDigest[m
+ [m
+ data class AccountProfile([m
+[36m@@ -51,11 +52,13 @@[m [mclass InnerTubeAccountClient([m
+         private const val ORIGIN = "https://www.youtube.com"[m
+         private const val BROWSE_URL = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"[m
+         private const val PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"[m
+[32m+[m[32m        private const val GAPIS_PLAYER_URL = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false"[m
+[32m+[m[32m        private const val VISIONOS_CLIENT_VERSION = "1.04"[m
+         private const val NEXT_URL = "https://www.youtube.com/youtubei/v1/next?prettyPrint=false"[m
+         private const val ACCOUNT_MENU_URL = "https://www.youtube.com/youtubei/v1/account/account_menu?prettyPrint=false"[m
+         private const val LIKE_URL = "https://www.youtube.com/youtubei/v1/like/like?prettyPrint=false"[m
+         private const val REMOVE_LIKE_URL = "https://www.youtube.com/youtubei/v1/like/removelike?prettyPrint=false"[m
+[31m-        private const val WEB_CLIENT_VERSION = "2.20260708.00.00"[m
+[32m+[m[32m        private const val WEB_CLIENT_VERSION = "2.20260805.01.00"[m
+         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()[m
+         private val DURATION_BADGE_REGEX = Regex("""^\d{1,2}:\d{2}(?::\d{2})?$""")[m
+ [m
+[36m@@ -551,6 +554,36 @@[m [mclass InnerTubeAccountClient([m
+ [m
+     @Volatile[m
+     private var visionOsCooldownUntilMs: Long = 0L[m
+[32m+[m[32m    private var cachedVisitorData: String? = null[m
+[32m+[m
+[32m+[m[32m    private fun randomNonce(length: Int): String {[m
+[32m+[m[32m        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[m
+[32m+[m[32m        val rnd = java.security.SecureRandom()[m
+[32m+[m[32m        return buildString(length) { repeat(length) { append(alphabet[rnd.nextInt(alphabet.length)]) } }[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    // YouTube only returns usable VISIONOS players when a real visitorData is sent in the context[m
+[32m+[m[32m    private fun visionOsVisitorData(profile: PlayerClientProfile): String? {[m
+[32m+[m[32m        cachedVisitorData?.let { return it }[m
+[32m+[m[32m        val body = """[m
+[32m+[m[32m            {"context":{"client":{"clientName":"${profile.clientName}","clientVersion":"${profile.clientVersion}"${profile.extraClientJson},"hl":"en","gl":"US","utcOffsetMinutes":0}}}[m
+[32m+[m[32m        """.trimIndent()[m
+[32m+[m[32m        val req = Request.Builder()[m
+[32m+[m[32m            .url("$ORIGIN/youtubei/v1/visitor_id?prettyPrint=false")[m
+[32m+[m[32m            .post(body.toRequestBody(JSON_MEDIA))[m
+[32m+[m[32m            .header("User-Agent", profile.userAgent)[m
+[32m+[m[32m            .header("X-Goog-Api-Format-Version", "2")[m
+[32m+[m[32m            .build()[m
+[32m+[m[32m        val value = runCatching {[m
+[32m+[m[32m            okHttpClient.newCall(req).execute().use { resp ->[m
+[32m+[m[32m                if (!resp.isSuccessful) return@use null[m
+[32m+[m[32m                val root = Json.parseToJsonElement(resp.body?.string().orEmpty()) as? JsonObject[m
+[32m+[m[32m                ((root?.get("responseContext") as? JsonObject)?.get("visitorData"))?.jsonPrimitive?.contentOrNull[m
+[32m+[m[32m            }[m
+[32m+[m[32m        }.getOrNull()[m
+[32m+[m[32m        if (!value.isNullOrBlank()) cachedVisitorData = value[m
+[32m+[m[32m        return value[m
+[32m+[m[32m    }[m
+ [m
+     private data class PlayerClientProfile([m
+         val label: String,[m
+[36m@@ -561,13 +594,15 @@[m [mclass InnerTubeAccountClient([m
+         val extraClientJson: String = "",[m
+         val extraContextJson: String = "",[m
+         val supportsCookies: Boolean = true,[m
+[31m-        val preferHls: Boolean = false[m
+[32m+[m[32m        val preferHls: Boolean = false,[m
+[32m+[m[32m        val useGapis: Boolean = false[m
+     )[m
+ [m
+     private suspend fun parsePlayerResponseWithCipher([m
+         rawJson: String,[m
+         videoId: String,[m
+[31m-        userAgent: String?[m
+[32m+[m[32m        userAgent: String?,[m
+[32m+[m[32m        urlSuffix: String = ""[m
+     ): VideoStreamDetails? {[m
+         val root = runCatching { Json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null[m
+         val playability = root["playabilityStatus"] as? JsonObject[m
+[36m@@ -582,12 +617,17 @@[m [mclass InnerTubeAccountClient([m
+ [m
+         val solver = cipherSolver[m
+         if (solver == null || allFormats.isEmpty()) {[m
+[31m-            return parsePlayerResponseObject(root, videoId, userAgent = userAgent)[m
+[32m+[m[32m            return parsePlayerResponseObject([m
+[32m+[m[32m                root = root,[m
+[32m+[m[32m                videoId = videoId,[m
+[32m+[m[32m                urlResolver = { o -> o["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.plus(urlSuffix) },[m
+[32m+[m[32m                userAgent = userAgent[m
+[32m+[m[32m            )[m
+         }[m
+         val resolvedUrls = solver.resolveFormatUrls(allFormats)[m
+         val urlMap = java.util.IdentityHashMap<JsonObject, String?>(allFormats.size)[m
+         for (i in allFormats.indices) {[m
+[31m-            urlMap[allFormats[i]] = resolvedUrls.getOrNull(i)[m
+[32m+[m[32m            urlMap[allFormats[i]] = resolvedUrls.getOrNull(i)?.plus(urlSuffix)[m
+         }[m
+         return parsePlayerResponseObject([m
+             root = root,[m
+[36m@@ -612,8 +652,7 @@[m [mclass InnerTubeAccountClient([m
+         coroutineScope {[m
+             val nextDeferred = async { fetchWatchNext(videoId, current) }[m
+ [m
+[31m-            val visionOsUa =[m
+[31m-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"[m
+[32m+[m[32m            val visionOsUa = YoutubeParsingHelper.getVisionOsUserAgent(null)[m
+             val ps4EmbedUa =[m
+                 "Mozilla/5.0 (PlayStation; PlayStation 4/12.02) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Safari/605.1.15"[m
+             val ps4LeanbackUa =[m
+[36m@@ -631,11 +670,12 @@[m [mclass InnerTubeAccountClient([m
+                         PlayerClientProfile([m
+                             label = "visionos",[m
+                             clientName = "VISIONOS",[m
+[31m-                            clientVersion = "1.02",[m
+[32m+[m[32m                            clientVersion = VISIONOS_CLIENT_VERSION,[m
+                             clientId = "101",[m
+                             userAgent = visionOsUa,[m
+[31m-                            extraClientJson = ""","deviceMake":"Apple","deviceModel":"RealityDevice17,1","osName":"visionOS","osVersion":"26.5.23O471"""",[m
+[31m-                            supportsCookies = false[m
+[32m+[m[32m                            extraClientJson = ""","clientScreen":"WATCH","platform":"MOBILE","deviceMake":"Apple","deviceModel":"RealityDevice17,1","osName":"visionOS","osVersion":"26.6.0.23O770"""",[m
+[32m+[m[32m                            supportsCookies = false,[m
+[32m+[m[32m                            useGapis = true[m
+                         )[m
+                     )[m
+                 }[m
+[36m@@ -718,17 +758,23 @@[m [mclass InnerTubeAccountClient([m
+                 } else {[m
+                     ""[m
+                 }[m
+[32m+[m[32m                val cpn = if (profile.useGapis) randomNonce(16) else null[m
+[32m+[m[32m                val visitorData = if (profile.useGapis) visionOsVisitorData(profile) else null[m
+[32m+[m[32m                val visitorBlock = if (visitorData != null) ""","visitorData":"$visitorData"""" else ""[m
+[32m+[m[32m                val cpnBlock = if (cpn != null) """"cpn":"$cpn",""" else ""[m
+                 val payload = """[m
+                     {[m
+                       "context": {[m
+                         "client": {[m
+                           "clientName": "${profile.clientName}",[m
+[31m-                          "clientVersion": "${profile.clientVersion}"${profile.extraClientJson},[m
+[32m+[m[32m                          "clientVersion": "${profile.clientVersion}"${profile.extraClientJson}$visitorBlock,[m
+                           "hl": "en",[m
+[31m-                          "gl": "US"[m
+[32m+[m[32m                          "gl": "US",[m
+[32m+[m[32m                          "utcOffsetMinutes": 0[m
+                         }${profile.extraContextJson}[m
+                       },[m
+                       "videoId": "$videoId",[m
+[32m+[m[32m                      $cpnBlock[m
+                       $stsBlock[m
+                       "contentCheckOk": true,[m
+                       "racyCheckOk": true[m
+[36m@@ -736,7 +782,13 @@[m [mclass InnerTubeAccountClient([m
+                 """.trimIndent()[m
+ [m
+                 val reqBuilder = Request.Builder()[m
+[31m-                    .url(PLAYER_URL)[m
+[32m+[m[32m                    .url([m
+[32m+[m[32m                        if (profile.useGapis) {[m
+[32m+[m[32m                            "$GAPIS_PLAYER_URL&t=${randomNonce(12)}&id=$videoId"[m
+[32m+[m[32m                        } else {[m
+[32m+[m[32m                            PLAYER_URL[m
+[32m+[m[32m                        }[m
+[32m+[m[32m                    )[m
+                     .post(payload.toRequestBody(JSON_MEDIA))[m
+                     .header("User-Agent", profile.userAgent)[m
+                     .header("X-Goog-Api-Format-Version", "2")[m
+[36m@@ -765,7 +817,12 @@[m [mclass InnerTubeAccountClient([m
+ [m
+                 val parsed = if (!rawBody.isNullOrBlank()) {[m
+                     val parsedBody = runCatching {[m
+[31m-                        parsePlayerResponseWithCipher(rawBody, videoId, profile.userAgent)[m
+[32m+[m[32m                        parsePlayerResponseWithCipher([m
+[32m+[m[32m                            rawBody,[m
+[32m+[m[32m                            videoId,[m
+[32m+[m[32m                            profile.userAgent,[m
+[32m+[m[32m                            urlSuffix = if (cpn != null) "&cpn=$cpn" else ""[m
+[32m+[m[32m                        )[m
+                     }.onFailure { lastError = "InnerTube ${profile.label}: ${it.message}" }.getOrNull()[m
+                     if (parsedBody == null) {[m
+                         val st = Regex("\"(?:status|reason)\"\\s*:\\s*\"([^\"]*)\"")[m

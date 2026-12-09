@@ -21,6 +21,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import java.security.MessageDigest
 
 data class AccountProfile(
@@ -51,11 +52,13 @@ class InnerTubeAccountClient(
         private const val ORIGIN = "https://www.youtube.com"
         private const val BROWSE_URL = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false"
         private const val PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+        private const val GAPIS_PLAYER_URL = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false"
+        private const val VISIONOS_CLIENT_VERSION = "1.04"
         private const val NEXT_URL = "https://www.youtube.com/youtubei/v1/next?prettyPrint=false"
         private const val ACCOUNT_MENU_URL = "https://www.youtube.com/youtubei/v1/account/account_menu?prettyPrint=false"
         private const val LIKE_URL = "https://www.youtube.com/youtubei/v1/like/like?prettyPrint=false"
         private const val REMOVE_LIKE_URL = "https://www.youtube.com/youtubei/v1/like/removelike?prettyPrint=false"
-        private const val WEB_CLIENT_VERSION = "2.20260708.00.00"
+        private const val WEB_CLIENT_VERSION = "2.20260805.01.00"
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
         private val DURATION_BADGE_REGEX = Regex("""^\d{1,2}:\d{2}(?::\d{2})?$""")
 
@@ -551,6 +554,36 @@ class InnerTubeAccountClient(
 
     @Volatile
     private var visionOsCooldownUntilMs: Long = 0L
+    private var cachedVisitorData: String? = null
+
+    private fun randomNonce(length: Int): String {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        val rnd = java.security.SecureRandom()
+        return buildString(length) { repeat(length) { append(alphabet[rnd.nextInt(alphabet.length)]) } }
+    }
+
+    // YouTube only returns usable VISIONOS players when a real visitorData is sent in the context
+    private fun visionOsVisitorData(profile: PlayerClientProfile): String? {
+        cachedVisitorData?.let { return it }
+        val body = """
+            {"context":{"client":{"clientName":"${profile.clientName}","clientVersion":"${profile.clientVersion}"${profile.extraClientJson},"hl":"en","gl":"US","utcOffsetMinutes":0}}}
+        """.trimIndent()
+        val req = Request.Builder()
+            .url("$ORIGIN/youtubei/v1/visitor_id?prettyPrint=false")
+            .post(body.toRequestBody(JSON_MEDIA))
+            .header("User-Agent", profile.userAgent)
+            .header("X-Goog-Api-Format-Version", "2")
+            .build()
+        val value = runCatching {
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val root = Json.parseToJsonElement(resp.body?.string().orEmpty()) as? JsonObject
+                ((root?.get("responseContext") as? JsonObject)?.get("visitorData"))?.jsonPrimitive?.contentOrNull
+            }
+        }.getOrNull()
+        if (!value.isNullOrBlank()) cachedVisitorData = value
+        return value
+    }
 
     private data class PlayerClientProfile(
         val label: String,
@@ -561,13 +594,15 @@ class InnerTubeAccountClient(
         val extraClientJson: String = "",
         val extraContextJson: String = "",
         val supportsCookies: Boolean = true,
-        val preferHls: Boolean = false
+        val preferHls: Boolean = false,
+        val useGapis: Boolean = false
     )
 
     private suspend fun parsePlayerResponseWithCipher(
         rawJson: String,
         videoId: String,
-        userAgent: String?
+        userAgent: String?,
+        urlSuffix: String = ""
     ): VideoStreamDetails? {
         val root = runCatching { Json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
         val playability = root["playabilityStatus"] as? JsonObject
@@ -582,12 +617,17 @@ class InnerTubeAccountClient(
 
         val solver = cipherSolver
         if (solver == null || allFormats.isEmpty()) {
-            return parsePlayerResponseObject(root, videoId, userAgent = userAgent)
+            return parsePlayerResponseObject(
+                root = root,
+                videoId = videoId,
+                urlResolver = { o -> o["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.plus(urlSuffix) },
+                userAgent = userAgent
+            )
         }
         val resolvedUrls = solver.resolveFormatUrls(allFormats)
         val urlMap = java.util.IdentityHashMap<JsonObject, String?>(allFormats.size)
         for (i in allFormats.indices) {
-            urlMap[allFormats[i]] = resolvedUrls.getOrNull(i)
+            urlMap[allFormats[i]] = resolvedUrls.getOrNull(i)?.plus(urlSuffix)
         }
         return parsePlayerResponseObject(
             root = root,
@@ -612,8 +652,7 @@ class InnerTubeAccountClient(
         coroutineScope {
             val nextDeferred = async { fetchWatchNext(videoId, current) }
 
-            val visionOsUa =
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+            val visionOsUa = YoutubeParsingHelper.getVisionOsUserAgent(null)
             val ps4EmbedUa =
                 "Mozilla/5.0 (PlayStation; PlayStation 4/12.02) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Safari/605.1.15"
             val ps4LeanbackUa =
@@ -631,11 +670,12 @@ class InnerTubeAccountClient(
                         PlayerClientProfile(
                             label = "visionos",
                             clientName = "VISIONOS",
-                            clientVersion = "1.02",
+                            clientVersion = VISIONOS_CLIENT_VERSION,
                             clientId = "101",
                             userAgent = visionOsUa,
-                            extraClientJson = ""","deviceMake":"Apple","deviceModel":"RealityDevice17,1","osName":"visionOS","osVersion":"26.5.23O471"""",
-                            supportsCookies = false
+                            extraClientJson = ""","clientScreen":"WATCH","platform":"MOBILE","deviceMake":"Apple","deviceModel":"RealityDevice17,1","osName":"visionOS","osVersion":"26.6.0.23O770"""",
+                            supportsCookies = false,
+                            useGapis = true
                         )
                     )
                 }
@@ -718,17 +758,23 @@ class InnerTubeAccountClient(
                 } else {
                     ""
                 }
+                val cpn = if (profile.useGapis) randomNonce(16) else null
+                val visitorData = if (profile.useGapis) visionOsVisitorData(profile) else null
+                val visitorBlock = if (visitorData != null) ""","visitorData":"$visitorData"""" else ""
+                val cpnBlock = if (cpn != null) """"cpn":"$cpn",""" else ""
                 val payload = """
                     {
                       "context": {
                         "client": {
                           "clientName": "${profile.clientName}",
-                          "clientVersion": "${profile.clientVersion}"${profile.extraClientJson},
+                          "clientVersion": "${profile.clientVersion}"${profile.extraClientJson}$visitorBlock,
                           "hl": "en",
-                          "gl": "US"
+                          "gl": "US",
+                          "utcOffsetMinutes": 0
                         }${profile.extraContextJson}
                       },
                       "videoId": "$videoId",
+                      $cpnBlock
                       $stsBlock
                       "contentCheckOk": true,
                       "racyCheckOk": true
@@ -736,7 +782,13 @@ class InnerTubeAccountClient(
                 """.trimIndent()
 
                 val reqBuilder = Request.Builder()
-                    .url(PLAYER_URL)
+                    .url(
+                        if (profile.useGapis) {
+                            "$GAPIS_PLAYER_URL&t=${randomNonce(12)}&id=$videoId"
+                        } else {
+                            PLAYER_URL
+                        }
+                    )
                     .post(payload.toRequestBody(JSON_MEDIA))
                     .header("User-Agent", profile.userAgent)
                     .header("X-Goog-Api-Format-Version", "2")
@@ -765,7 +817,12 @@ class InnerTubeAccountClient(
 
                 val parsed = if (!rawBody.isNullOrBlank()) {
                     val parsedBody = runCatching {
-                        parsePlayerResponseWithCipher(rawBody, videoId, profile.userAgent)
+                        parsePlayerResponseWithCipher(
+                            rawBody,
+                            videoId,
+                            profile.userAgent,
+                            urlSuffix = if (cpn != null) "&cpn=$cpn" else ""
+                        )
                     }.onFailure { lastError = "InnerTube ${profile.label}: ${it.message}" }.getOrNull()
                     if (parsedBody == null) {
                         val st = Regex("\"(?:status|reason)\"\\s*:\\s*\"([^\"]*)\"")
