@@ -357,7 +357,7 @@ class YouTubeExtractorService(
     private fun CommentsInfoItem.toCommentItem(): CommentItem {
         val body = commentText
         val raw = body?.content.orEmpty()
-        val text = if (body != null && body.type == Description.HTML) {
+        val text = if (body != null && body.type == Description.Type.HTML) {
             androidx.core.text.HtmlCompat.fromHtml(raw, androidx.core.text.HtmlCompat.FROM_HTML_MODE_LEGACY)
                 .toString().trim()
         } else raw
