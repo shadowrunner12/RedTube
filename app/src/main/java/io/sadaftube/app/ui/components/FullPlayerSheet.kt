@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Share
@@ -446,12 +447,20 @@ fun FullPlayerOverlay(
                     val chapters = remember(description, video.id) {
                         ChapterParser.parse(description, state.streamDetails?.video?.durationSeconds ?: -1L)
                     }
+                    var descriptionExpanded by remember(video.id) { mutableStateOf(false) }
+                    var commentsExpanded by remember(video.id) { mutableStateOf(false) }
+
+                    androidx.compose.runtime.LaunchedEffect(video.id, state.streamDetails != null) {
+                        if (state.streamDetails != null) onLoadComments()
+                    }
+
                     LazyColumn(modifier = Modifier.weight(1f)) {
                         item(key = "header") {
-                            Column(modifier = Modifier.padding(16.dp)) {
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)) {
                                 io.sadaftube.app.ui.theme.BidiTitleText(
                                     text = video.title,
                                     style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onBackground,
                                     maxLines = 3
                                 )
                                 Spacer(modifier = Modifier.height(6.dp))
@@ -461,18 +470,68 @@ fun FullPlayerOverlay(
                                 val meta = listOfNotNull(
                                     viewsText.takeIf { it.isNotBlank() },
                                     video.uploadDate.takeIf { it.isNotBlank() }?.let { BidiUtils.isolate(it) }
-                                ).joinToString(" • ")
-                                if (meta.isNotEmpty()) {
-                                    Text(
-                                        text = meta,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                ).joinToString("  ")
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    if (meta.isNotEmpty()) {
+                                        Text(
+                                            text = meta,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        if (description.isNotEmpty()) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                        }
+                                    }
+                                    if (description.isNotEmpty()) {
+                                        Text(
+                                            text = stringResource(if (descriptionExpanded) R.string.show_less else R.string.show_more),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            modifier = Modifier.clickable { descriptionExpanded = !descriptionExpanded }
+                                        )
+                                    }
+                                }
+
+                                if (description.isNotEmpty() && descriptionExpanded) {
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp)) {
+                                            Text(
+                                                text = stringResource(R.string.description_label),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            // Selectable so any part can be highlighted and copied
+                                            androidx.compose.foundation.text.selection.SelectionContainer {
+                                                Text(
+                                                    text = description,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                            Text(
+                                                text = stringResource(R.string.show_less),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier
+                                                    .clickable { descriptionExpanded = false }
+                                                    .padding(top = 8.dp, bottom = 2.dp)
+                                            )
+                                        }
+                                    }
                                 }
 
                                 Spacer(modifier = Modifier.height(12.dp))
 
-                                // Channel row + Subscribe button
+                                // Channel row + YouTube-style high-contrast Subscribe pill
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.fillMaxWidth()
@@ -492,16 +551,17 @@ fun FullPlayerOverlay(
                                                 contentDescription = video.channelName,
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier
-                                                    .size(40.dp)
+                                                    .size(36.dp)
                                                     .clip(CircleShape)
                                                     .background(MaterialTheme.colorScheme.surfaceVariant)
                                             )
-                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Spacer(modifier = Modifier.width(10.dp))
                                         }
                                         Column {
                                             Text(
                                                 text = BidiUtils.isolate(video.channelName),
                                                 style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onBackground,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -522,26 +582,42 @@ fun FullPlayerOverlay(
                                     if (video.channelId.isNotBlank()) {
                                         Spacer(modifier = Modifier.width(8.dp))
                                         if (isSubscribed) {
-                                            OutlinedButton(onClick = {
-                                                scope.launch { libraryRepository.unsubscribe(video.channelId) }
-                                            }) {
-                                                Text(stringResource(R.string.subscribed))
+                                            Surface(
+                                                onClick = { scope.launch { libraryRepository.unsubscribe(video.channelId) } },
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.subscribed),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                                )
                                             }
                                         } else {
-                                            Button(onClick = {
-                                                scope.launch {
-                                                    libraryRepository.subscribe(
-                                                        ChannelItem(
-                                                            id = video.channelId,
-                                                            name = video.channelName,
-                                                            url = video.channelUrl,
-                                                            avatarUrl = video.channelAvatarUrl,
-                                                            subscriberCount = state.streamDetails?.subscriberCount ?: -1L
+                                            Surface(
+                                                onClick = {
+                                                    scope.launch {
+                                                        libraryRepository.subscribe(
+                                                            ChannelItem(
+                                                                id = video.channelId,
+                                                                name = video.channelName,
+                                                                url = video.channelUrl,
+                                                                avatarUrl = video.channelAvatarUrl,
+                                                                subscriberCount = state.streamDetails?.subscriberCount ?: -1L
+                                                            )
                                                         )
-                                                    )
-                                                }
-                                            }) {
-                                                Text(stringResource(R.string.subscribe))
+                                                    }
+                                                },
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.onBackground
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.subscribe),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = MaterialTheme.colorScheme.background,
+                                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                                )
                                             }
                                         }
                                     }
@@ -549,40 +625,122 @@ fun FullPlayerOverlay(
 
                                 Spacer(modifier = Modifier.height(12.dp))
 
-                                // Action bar (Like, Dislike, Quality, Speed, Original Audio, Save, Download, Share)
+                                // YouTube-style pill action bar (Segmented Like|Dislike, Share, Download, Save, Quality, Speed, Audio, Web)
                                 var isLiked by remember(video.id) { mutableStateOf(false) }
+                                val pillBg = MaterialTheme.colorScheme.surfaceContainerHigh
+                                val pillFg = MaterialTheme.colorScheme.onSurface
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.horizontalScroll(rememberScrollState())
                                 ) {
                                     val baseLikes = (state.streamDetails?.likeCount ?: -1L).takeIf { it >= 0 } ?: state.rydLikes
                                     val displayLikes = if (baseLikes >= 0) baseLikes + if (isLiked) 1 else 0 else -1L
-                                    FilterChip(
-                                        selected = isLiked,
+                                    // Segmented Like | Dislike pill
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = pillBg
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .clickable {
+                                                        isLiked = !isLiked
+                                                        onToggleLike?.invoke(video.id, isLiked)
+                                                    }
+                                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ThumbUp,
+                                                    contentDescription = stringResource(R.string.like_action),
+                                                    tint = if (isLiked) io.sadaftube.app.ui.theme.YouTubeRed else pillFg,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = if (displayLikes >= 0) BidiUtils.formatCount(displayLikes)
+                                                    else stringResource(R.string.like_action),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = pillFg
+                                                )
+                                            }
+                                            if (settings.showDislikes) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(1.dp)
+                                                        .height(18.dp)
+                                                        .background(MaterialTheme.colorScheme.outline)
+                                                )
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.ThumbDown,
+                                                        contentDescription = null,
+                                                        tint = pillFg,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    if (state.dislikeCount >= 0) {
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Text(
+                                                            text = BidiUtils.formatCount(state.dislikeCount),
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            color = pillFg
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    YouTubeActionPill(
+                                        icon = Icons.Rounded.Share,
+                                        label = stringResource(R.string.share),
                                         onClick = {
-                                            isLiked = !isLiked
-                                            onToggleLike?.invoke(video.id, isLiked)
-                                        },
-                                        label = {
-                                            Text(
-                                                if (displayLikes >= 0) BidiUtils.formatCount(displayLikes)
-                                                else stringResource(R.string.like_action)
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(Icons.Rounded.ThumbUp, contentDescription = stringResource(R.string.like_action), modifier = Modifier.size(16.dp))
+                                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, video.watchUrl)
+                                            }
+                                            context.startActivity(Intent.createChooser(sendIntent, null))
                                         }
                                     )
-                                    if (settings.showDislikes && state.dislikeCount >= 0) {
-                                        AssistChip(
-                                            onClick = {},
-                                            label = { Text(BidiUtils.formatCount(state.dislikeCount)) },
-                                            leadingIcon = {
-                                                Icon(Icons.Rounded.ThumbDown, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            }
+                                    if (onDownloadClick != null && !state.isOfflinePlayback) {
+                                        YouTubeActionPill(
+                                            icon = Icons.Rounded.Download,
+                                            label = stringResource(R.string.download),
+                                            onClick = { onDownloadClick(video) }
                                         )
                                     }
-                                    FilterChip(
+                                    YouTubeActionPill(
+                                        icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                                        label = stringResource(R.string.add_to_playlist),
+                                        onClick = { showPlaylistSheet = true }
+                                    )
+                                    YouTubeActionPill(
+                                        icon = Icons.Rounded.HighQuality,
+                                        label = when {
+                                            state.audioOnlyMode -> stringResource(R.string.audio_only)
+                                            state.selectedQuality != null -> BidiUtils.ltr(state.selectedQuality.label)
+                                            else -> stringResource(R.string.quality)
+                                        },
+                                        onClick = { showQualitySheet = true }
+                                    )
+                                    YouTubeActionPill(
+                                        icon = Icons.Rounded.Speed,
+                                        label = BidiUtils.ltr("${state.playbackSpeed}x"),
+                                        onClick = { showSpeedSheet = true }
+                                    )
+                                    YouTubeActionPill(
+                                        icon = Icons.Rounded.RecordVoiceOver,
+                                        label = stringResource(R.string.original_audio),
+                                        selected = state.originalAudioLocked,
+                                        onClick = { onToggleOriginalAudio(!state.originalAudioLocked) }
+                                    )
+                                    YouTubeActionPill(
+                                        icon = Icons.Rounded.PictureInPictureAlt,
+                                        label = stringResource(R.string.web_player),
                                         selected = useWebPlayer,
                                         onClick = {
                                             if (useWebPlayer) {
@@ -594,110 +752,14 @@ fun FullPlayerOverlay(
                                                 exoPlayer.clearMediaItems()
                                                 useWebPlayer = true
                                             }
-                                        },
-                                        label = { Text(stringResource(R.string.web_player)) }
+                                        }
                                     )
                                     if (useWebPlayer) {
-                                        FilterChip(
+                                        YouTubeActionPill(
+                                            icon = Icons.Rounded.Fullscreen,
+                                            label = stringResource(R.string.mobile_web_player),
                                             selected = mobileWebMode,
-                                            onClick = { mobileWebMode = !mobileWebMode },
-                                            label = { Text(stringResource(R.string.mobile_web_player)) }
-                                        )
-                                    }
-                                    AssistChip(
-                                        onClick = { showQualitySheet = true },
-                                        label = {
-                                            val label = when {
-                                                state.audioOnlyMode -> stringResource(R.string.audio_only)
-                                                state.selectedQuality != null -> BidiUtils.ltr(state.selectedQuality.label)
-                                                else -> stringResource(R.string.quality)
-                                            }
-                                            Text(label)
-                                        },
-                                        leadingIcon = {
-                                            Icon(Icons.Rounded.HighQuality, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        }
-                                    )
-                                    AssistChip(
-                                        onClick = { showSpeedSheet = true },
-                                        label = { Text(BidiUtils.ltr("${state.playbackSpeed}x")) },
-                                        leadingIcon = {
-                                            Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        }
-                                    )
-                                    FilterChip(
-                                        selected = state.originalAudioLocked,
-                                        onClick = { onToggleOriginalAudio(!state.originalAudioLocked) },
-                                        label = { Text(stringResource(R.string.original_audio)) },
-                                        leadingIcon = {
-                                            Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        }
-                                    )
-                                    AssistChip(
-                                        onClick = { showPlaylistSheet = true },
-                                        label = { Text(stringResource(R.string.add_to_playlist)) },
-                                        leadingIcon = {
-                                            Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        }
-                                    )
-                                    if (onDownloadClick != null && !state.isOfflinePlayback) {
-                                        AssistChip(
-                                            onClick = { onDownloadClick(video) },
-                                            label = { Text(stringResource(R.string.download)) },
-                                            leadingIcon = {
-                                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            }
-                                        )
-                                    }
-                                    AssistChip(
-                                        onClick = {
-                                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                                type = "text/plain"
-                                                putExtra(Intent.EXTRA_TEXT, video.watchUrl)
-                                            }
-                                            context.startActivity(Intent.createChooser(sendIntent, null))
-                                        },
-                                        label = { Text(stringResource(R.string.share)) },
-                                        leadingIcon = {
-                                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        }
-                                    )
-                                }
-                            }
-                            HorizontalDivider()
-                        }
-
-                        if (description.isNotEmpty()) {
-                            item(key = "description") {
-                                var expanded by remember(video.id) { mutableStateOf(false) }
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                                ) {
-                                    Column(modifier = Modifier.padding(12.dp)) {
-                                        Text(
-                                            text = stringResource(R.string.description_label),
-                                            style = MaterialTheme.typography.titleSmall
-                                        )
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        // Selectable so parts can be highlighted/copied (long-press)
-                                        androidx.compose.foundation.text.selection.SelectionContainer {
-                                            Text(
-                                                text = description,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                maxLines = if (expanded) Int.MAX_VALUE else 3,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        Text(
-                                            text = stringResource(if (expanded) R.string.show_less else R.string.show_more),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            modifier = Modifier
-                                                .clickable { expanded = !expanded }
-                                                .padding(top = 6.dp, bottom = 2.dp)
+                                            onClick = { mobileWebMode = !mobileWebMode }
                                         )
                                     }
                                 }
@@ -707,157 +769,272 @@ fun FullPlayerOverlay(
                         if (chapters.isNotEmpty()) {
                             item(key = "chapters") {
                                 var open by remember(video.id) { mutableStateOf(false) }
-                                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                                    TextButton(onClick = { open = !open }) {
-                                        Text(stringResource(R.string.chapters_label, chapters.size))
-                                    }
-                                    if (open) {
-                                        chapters.forEach { chapter ->
-                                            ListItem(
-                                                headlineContent = { Text(chapter.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                                                leadingContent = { Text(BidiUtils.ltr(ChapterParser.format(chapter.startMs))) },
-                                                modifier = Modifier.clickable { onSeekTo(chapter.startMs) }
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                                ) {
+                                    Column {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { open = !open }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.chapters_label, chapters.size),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Icon(
+                                                imageVector = if (open) androidx.compose.material.icons.Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                    }
-                                }
-                            }
-                        }
-
-                        item(key = "comments_header") {
-                            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                                Text(
-                                    text = stringResource(R.string.comments_label),
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                if (state.canComment) {
-                                    var draft by remember(video.id) { mutableStateOf("") }
-                                    androidx.compose.runtime.LaunchedEffect(state.commentPostResult) {
-                                        if (state.commentPostResult == true) draft = ""
-                                        if (state.commentPostResult != null) {
-                                            Toast.makeText(
-                                                context,
-                                                context.getString(
-                                                    if (state.commentPostResult == true) R.string.comment_posted
-                                                    else R.string.comment_post_failed
-                                                ),
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                            onClearPostResult()
-                                        }
-                                    }
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-                                    ) {
-                                        androidx.compose.material3.OutlinedTextField(
-                                            value = draft,
-                                            onValueChange = { draft = it },
-                                            placeholder = { Text(stringResource(R.string.add_comment_hint)) },
-                                            modifier = Modifier.weight(1f),
-                                            shape = RoundedCornerShape(24.dp),
-                                            maxLines = 4
-                                        )
-                                        TextButton(
-                                            onClick = { onPostComment(draft) },
-                                            enabled = draft.isNotBlank() && !state.commentPosting
-                                        ) { Text(stringResource(R.string.post_comment)) }
-                                    }
-                                } else if (onSignIn != null && !state.commentsDisabled) {
-                                    TextButton(onClick = onSignIn) { Text(stringResource(R.string.sign_in_to_comment)) }
-                                }
-                                androidx.compose.runtime.LaunchedEffect(video.id, state.streamDetails != null) {
-                                    if (state.streamDetails != null) onLoadComments()
-                                }
-                                when {
-                                    state.commentsLoading && state.comments.isEmpty() -> {
-                                        CircularProgressIndicator(modifier = Modifier.padding(vertical = 12.dp).size(24.dp))
-                                    }
-                                    state.commentsDisabled -> {
-                                        Text(
-                                            text = stringResource(R.string.comments_disabled),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    state.commentsError -> {
-                                        Text(
-                                            text = stringResource(R.string.comments_failed),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        TextButton(onClick = onLoadComments) { Text(stringResource(R.string.retry)) }
-                                    }
-                                    !state.commentsLoaded -> {
-                                        TextButton(onClick = onLoadComments) { Text(stringResource(R.string.show_comments)) }
-                                    }
-                                }
-                            }
-                        }
-                        itemsIndexed(state.comments, key = { index, comment -> "c$index-${comment.id}" }) { _, comment ->
-                            CommentRow(
-                                comment = comment,
-                                liked = comment.id in state.likedComments,
-                                canLike = comment.id in state.likeableComments,
-                                onLike = { onLikeComment(comment.id) }
-                            )
-                            if (comment.replyCount > 0 && comment.repliesPage != null) {
-                                val expandedReplies = comment.id in state.expandedReplies
-                                TextButton(
-                                    onClick = { onToggleReplies(comment) },
-                                    modifier = Modifier.padding(start = 52.dp)
-                                ) {
-                                    Text(
-                                        if (expandedReplies) stringResource(R.string.hide_replies)
-                                        else stringResource(R.string.view_replies, comment.replyCount)
-                                    )
-                                }
-                                if (expandedReplies) {
-                                    Column(modifier = Modifier.padding(start = 40.dp)) {
-                                        state.replies[comment.id].orEmpty().forEach { reply ->
-                                            CommentRow(comment = reply, liked = false, canLike = false, onLike = {})
-                                        }
-                                        if (comment.id in state.repliesLoading) {
-                                            CircularProgressIndicator(modifier = Modifier.padding(12.dp).size(20.dp))
-                                        } else if (state.repliesNext.containsKey(comment.id)) {
-                                            TextButton(onClick = { onLoadMoreReplies(comment.id) }) {
-                                                Text(stringResource(R.string.load_more_replies))
+                                        if (open) {
+                                            chapters.forEach { chapter ->
+                                                ListItem(
+                                                    headlineContent = { Text(chapter.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                                                    leadingContent = { Text(BidiUtils.ltr(ChapterParser.format(chapter.startMs))) },
+                                                    modifier = Modifier.clickable { onSeekTo(chapter.startMs) }
+                                                )
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                        if (state.commentsNextPage != null && state.comments.isNotEmpty()) {
-                            item(key = "comments_more") {
-                                if (state.commentsLoading) {
-                                    CircularProgressIndicator(modifier = Modifier.padding(16.dp).size(24.dp))
-                                } else {
-                                    TextButton(
-                                        onClick = onLoadMoreComments,
-                                        modifier = Modifier.padding(horizontal = 8.dp)
-                                    ) { Text(stringResource(R.string.load_more_comments)) }
+
+                        // YouTube-style collapsible Comments card with explicit Show / Collapse button
+                        item(key = "comments_header") {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                commentsExpanded = !commentsExpanded
+                                                if (commentsExpanded && !state.commentsLoaded) onLoadComments()
+                                            },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = stringResource(R.string.comments_label),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            if (state.comments.isNotEmpty()) {
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "${state.comments.size}" + if (state.commentsNextPage != null) "+" else "",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = stringResource(
+                                                    if (commentsExpanded) R.string.collapse_comments else R.string.show_comments
+                                                ),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Icon(
+                                                imageVector = if (commentsExpanded) androidx.compose.material.icons.Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                                contentDescription = stringResource(
+                                                    if (commentsExpanded) R.string.collapse_comments else R.string.show_comments
+                                                ),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+
+                                    // Collapsed preview (1st comment snippet, YouTube style)
+                                    if (!commentsExpanded) {
+                                        val firstComment = state.comments.firstOrNull()
+                                        if (firstComment != null) {
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { commentsExpanded = true }
+                                            ) {
+                                                if (!firstComment.avatarUrl.isNullOrBlank()) {
+                                                    AsyncImage(
+                                                        model = firstComment.avatarUrl,
+                                                        contentDescription = null,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier
+                                                            .size(24.dp)
+                                                            .clip(CircleShape)
+                                                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                }
+                                                Text(
+                                                    text = firstComment.text,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        } else if (state.commentsLoading) {
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                        } else if (state.commentsDisabled) {
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = stringResource(R.string.comments_disabled),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    } else {
+                                        // Expanded header: composer + status
+                                        if (state.canComment) {
+                                            var draft by remember(video.id) { mutableStateOf("") }
+                                            androidx.compose.runtime.LaunchedEffect(state.commentPostResult) {
+                                                if (state.commentPostResult == true) draft = ""
+                                                if (state.commentPostResult != null) {
+                                                    Toast.makeText(
+                                                        context,
+                                                        context.getString(
+                                                            if (state.commentPostResult == true) R.string.comment_posted
+                                                            else R.string.comment_post_failed
+                                                        ),
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                    onClearPostResult()
+                                                }
+                                            }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
+                                            ) {
+                                                androidx.compose.material3.OutlinedTextField(
+                                                    value = draft,
+                                                    onValueChange = { draft = it },
+                                                    placeholder = { Text(stringResource(R.string.add_comment_hint)) },
+                                                    modifier = Modifier.weight(1f),
+                                                    shape = RoundedCornerShape(24.dp),
+                                                    maxLines = 4
+                                                )
+                                                TextButton(
+                                                    onClick = { onPostComment(draft) },
+                                                    enabled = draft.isNotBlank() && !state.commentPosting
+                                                ) { Text(stringResource(R.string.post_comment)) }
+                                            }
+                                        } else if (onSignIn != null && !state.commentsDisabled) {
+                                            TextButton(onClick = onSignIn) { Text(stringResource(R.string.sign_in_to_comment)) }
+                                        }
+
+                                        when {
+                                            state.commentsLoading && state.comments.isEmpty() -> {
+                                                CircularProgressIndicator(modifier = Modifier.padding(vertical = 12.dp).size(24.dp))
+                                            }
+                                            state.commentsDisabled -> {
+                                                Text(
+                                                    text = stringResource(R.string.comments_disabled),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            state.commentsError -> {
+                                                Text(
+                                                    text = stringResource(R.string.comments_failed),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                TextButton(onClick = onLoadComments) { Text(stringResource(R.string.retry)) }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
-                        if (state.comments.isNotEmpty()) {
-                            item(key = "comments_end") { HorizontalDivider(modifier = Modifier.padding(top = 8.dp)) }
+
+                        if (commentsExpanded) {
+                            itemsIndexed(state.comments, key = { index, comment -> "c$index-${comment.id}" }) { _, comment ->
+                                CommentRow(
+                                    comment = comment,
+                                    liked = comment.id in state.likedComments,
+                                    canLike = comment.id in state.likeableComments,
+                                    onLike = { onLikeComment(comment.id) }
+                                )
+                                if (comment.replyCount > 0 && comment.repliesPage != null) {
+                                    val expandedReplies = comment.id in state.expandedReplies
+                                    TextButton(
+                                        onClick = { onToggleReplies(comment) },
+                                        modifier = Modifier.padding(start = 52.dp)
+                                    ) {
+                                        Text(
+                                            if (expandedReplies) stringResource(R.string.hide_replies)
+                                            else stringResource(R.string.view_replies, comment.replyCount)
+                                        )
+                                    }
+                                    if (expandedReplies) {
+                                        Column(modifier = Modifier.padding(start = 40.dp)) {
+                                            state.replies[comment.id].orEmpty().forEach { reply ->
+                                                CommentRow(comment = reply, liked = false, canLike = false, onLike = {})
+                                            }
+                                            if (comment.id in state.repliesLoading) {
+                                                CircularProgressIndicator(modifier = Modifier.padding(12.dp).size(20.dp))
+                                            } else if (state.repliesNext.containsKey(comment.id)) {
+                                                TextButton(onClick = { onLoadMoreReplies(comment.id) }) {
+                                                    Text(stringResource(R.string.load_more_replies))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (state.commentsNextPage != null && state.comments.isNotEmpty()) {
+                                item(key = "comments_more") {
+                                    if (state.commentsLoading) {
+                                        CircularProgressIndicator(modifier = Modifier.padding(16.dp).size(24.dp))
+                                    } else {
+                                        TextButton(
+                                            onClick = onLoadMoreComments,
+                                            modifier = Modifier.padding(horizontal = 8.dp)
+                                        ) { Text(stringResource(R.string.load_more_comments)) }
+                                    }
+                                }
+                            }
                         }
 
                         val related = state.relatedVideos.ifEmpty { state.streamDetails?.relatedVideos.orEmpty() }
                         if (related.isNotEmpty()) {
-                            item(key = "up_next_label") {
-                                Text(
-                                    text = stringResource(R.string.up_next),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                                )
+                            item(key = "up_next_spacer") {
+                                Spacer(modifier = Modifier.height(8.dp))
                             }
                             items(related, key = { it.id }) { relatedVideo ->
-                                CompactVideoRow(
+                                VideoCard(
                                     video = relatedVideo,
-                                    likeCount = state.relatedLikes[relatedVideo.id] ?: -1L,
-                                    onClick = { onPlayRelated(relatedVideo) }
+                                    onClick = { onPlayRelated(relatedVideo) },
+                                    onChannelClick = relatedVideo.channelId.takeIf { it.isNotBlank() }?.let { chId ->
+                                        {
+                                            onMinimize()
+                                            onChannelClick(chId)
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -978,6 +1155,41 @@ fun FullPlayerOverlay(
                 }
             }
             Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun YouTubeActionPill(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    selected: Boolean = false,
+    onClick: () -> Unit
+) {
+    val bg = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surfaceContainerHigh
+    val fg = if (selected) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onSurface
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = bg
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = fg,
+                maxLines = 1
+            )
         }
     }
 }

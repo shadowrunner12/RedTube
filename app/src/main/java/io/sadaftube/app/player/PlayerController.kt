@@ -95,7 +95,8 @@ class PlayerController(
     private val libraryRepository: LibraryRepository,
     private val watchNextFallback: (suspend (String) -> List<VideoItem>)? = null,
     private val commentClient: io.sadaftube.app.data.auth.InnerTubeCommentClient? = null,
-    private val isSignedIn: () -> Boolean = { false }
+    private val isSignedIn: () -> Boolean = { false },
+    private val onResetNetworkState: (() -> Unit)? = null
 ) {
     private var commentToolkit: io.sadaftube.app.data.auth.CommentToolkit? = null
     private val appContext = context.applicationContext
@@ -587,6 +588,9 @@ class PlayerController(
         val current = _uiState.value.currentVideo ?: return
         val resumePos = exoPlayer.currentPosition.coerceAtLeast(_positionMs.value)
         loadJob?.cancel()
+        okHttpClient.connectionPool.evictAll()
+        onResetNetworkState?.invoke()
+        extractorService.clearCache()
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
         loadJob = scope.launch {
             extractorService.getVideoDetails(current.id, forceRefresh = true)

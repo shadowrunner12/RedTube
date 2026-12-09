@@ -29,19 +29,14 @@ import java.util.concurrent.TimeUnit
 class AppContainer(application: Application) {
     val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
-            // googlevideo links are tied to the IP that asked for them; trying IPv4 first keeps the
-            // player request and the stream request on the same address family
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            // Prefer IPv4 first so player and googlevideo share an address family when IPv4 works,
+            // while keeping IPv6 in the list as fallback (needed by some VPNs like Proton VPN).
             .dns(object : Dns {
                 override fun lookup(hostname: String): List<InetAddress> =
-                    Dns.SYSTEM.lookup(hostname).let { all ->
-                        // Proxy/VPN clients (v2rayNG etc.) often egress IPv4 and IPv6 through different
-                        // exits; signed googlevideo URLs then 403. Stick to one family (IPv4 when possible).
-                        val v4 = all.filterIsInstance<Inet4Address>()
-                        if (v4.isNotEmpty()) v4 else all
-                    }
+                    Dns.SYSTEM.lookup(hostname).sortedBy { if (it is Inet4Address) 0 else 1 }
             })
             .retryOnConnectionFailure(true)
             .build()
@@ -126,7 +121,8 @@ class AppContainer(application: Application) {
                 accountClient.getWatchNext(videoId, allowCookies = !isIncognitoActive).relatedVideos
             },
             commentClient = commentClient,
-            isSignedIn = { sessionStore.session.value != null && !isIncognitoActive }
+            isSignedIn = { sessionStore.session.value != null && !isIncognitoActive },
+            onResetNetworkState = { accountClient.resetNetworkState() }
         )
     }
 }

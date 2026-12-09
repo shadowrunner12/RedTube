@@ -326,10 +326,18 @@ private fun SadafTubeRoot(
                         )
                     }
                     if (showBottomBar) {
-                        NavigationBar {
+                        androidx.compose.material3.HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.background,
+                            tonalElevation = 0.dp
+                        ) {
                             tabs.forEach { tab ->
+                                val selected = currentRoute == tab.route
                                 NavigationBarItem(
-                                    selected = currentRoute == tab.route,
+                                    selected = selected,
                                     onClick = {
                                         navController.navigate(tab.route) {
                                             popUpTo(navController.graph.findStartDestination().id) {
@@ -340,7 +348,20 @@ private fun SadafTubeRoot(
                                         }
                                     },
                                     icon = { Icon(tab.icon, contentDescription = stringResource(tab.labelRes)) },
-                                    label = { Text(stringResource(tab.labelRes)) }
+                                    label = {
+                                        Text(
+                                            text = stringResource(tab.labelRes),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1
+                                        )
+                                    },
+                                    colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.onBackground,
+                                        selectedTextColor = MaterialTheme.colorScheme.onBackground,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        indicatorColor = Color.Transparent
+                                    )
                                 )
                             }
                         }

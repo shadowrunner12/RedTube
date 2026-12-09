@@ -56,23 +56,15 @@ fun MiniPlayerBar(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onExpand),
-        tonalElevation = 6.dp,
+        tonalElevation = 0.dp,
         shadowElevation = 4.dp,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh
+        color = MaterialTheme.colorScheme.surfaceContainer
     ) {
         Column {
-            if (state.isLoading || state.isBuffering) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
-            } else {
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.fillMaxWidth().height(2.dp)
-                )
-            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .height(54.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 AsyncImage(
@@ -80,8 +72,7 @@ fun MiniPlayerBar(
                     contentDescription = video.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(width = 68.dp, height = 40.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .size(width = 96.dp, height = 54.dp)
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                 )
                 Spacer(modifier = Modifier.width(10.dp))
@@ -89,6 +80,7 @@ fun MiniPlayerBar(
                     Text(
                         text = BidiUtils.isolate(video.title),
                         style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -103,15 +95,31 @@ fun MiniPlayerBar(
                 IconButton(onClick = onTogglePlayPause) {
                     Icon(
                         imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = stringResource(if (state.isPlaying) R.string.pause else R.string.play)
+                        contentDescription = stringResource(if (state.isPlaying) R.string.pause else R.string.play),
+                        tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
                 IconButton(onClick = onClose) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.close)
+                        contentDescription = stringResource(R.string.close),
+                        tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
+            }
+            if (state.isLoading || state.isBuffering) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().height(2.dp),
+                    color = io.sadaftube.app.ui.theme.YouTubeRed,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                )
+            } else {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth().height(2.dp),
+                    color = io.sadaftube.app.ui.theme.YouTubeRed,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                )
             }
         }
     }

@@ -637,9 +637,14 @@ class InnerTubeAccountClient(
         )
     }
 
+    fun resetNetworkState() {
+        cachedVisitorData = null
+        visionOsCooldownUntilMs = 0L
+    }
+
     /**
      * Fetches playable streams AND watch-next recommendations using late-2026 non-POT
-     * InnerTube clients (`VISIONOS`, `TVHTML5_SIMPLY_EMBEDDED_PLAYER`, `TVHTML5` Samsung Tizen,
+     * InnerTube clients (`VISIONOS`, `ANDROID_VR`, `TVHTML5_SIMPLY_EMBEDDED_PLAYER`, `TVHTML5` Samsung Tizen,
      * `TVHTML5` Cobalt, `TVHTML5_SIMPLY` PS4, and `WEB` Safari HLS) paired with pure-Kotlin
      * QuackJS signature & `n`-parameter deciphering (zero Mozilla Rhino, zero CPU overheating).
      */
@@ -653,6 +658,8 @@ class InnerTubeAccountClient(
             val nextDeferred = async { fetchWatchNext(videoId, current) }
 
             val visionOsUa = YoutubeParsingHelper.getVisionOsUserAgent(null)
+            val androidVrUa =
+                "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
             val ps4EmbedUa =
                 "Mozilla/5.0 (PlayStation; PlayStation 4/12.02) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Safari/605.1.15"
             val ps4LeanbackUa =
@@ -679,19 +686,29 @@ class InnerTubeAccountClient(
                         )
                     )
                 }
-                if (current != null) {
-                    add(
-                        PlayerClientProfile(
-                            label = "tv_simply_embed",
-                            clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-                            clientVersion = "2.0",
-                            clientId = "85",
-                            userAgent = ps4EmbedUa,
-                            extraContextJson = ""","thirdParty":{"embedUrl":"https://www.youtube.com/"}""",
-                            supportsCookies = true
-                        )
+                add(
+                    PlayerClientProfile(
+                        label = "android_vr",
+                        clientName = "ANDROID_VR",
+                        clientVersion = "1.60.19",
+                        clientId = "28",
+                        userAgent = androidVrUa,
+                        extraClientJson = ""","deviceMake":"Oculus","deviceModel":"Quest 3","osName":"Android","osVersion":"12L","androidSdkVersion":32""",
+                        supportsCookies = false,
+                        useGapis = true
                     )
-                }
+                )
+                add(
+                    PlayerClientProfile(
+                        label = "tv_simply_embed",
+                        clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+                        clientVersion = "2.0",
+                        clientId = "85",
+                        userAgent = ps4EmbedUa,
+                        extraContextJson = ""","thirdParty":{"embedUrl":"https://www.youtube.com/"}""",
+                        supportsCookies = current != null
+                    )
+                )
                 add(
                     PlayerClientProfile(
                         label = "tv_tizen",

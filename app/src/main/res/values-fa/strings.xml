@@ -187,4 +187,5 @@
     <string name="comment_post_failed">ارسال نظر ناموفق بود</string>
     <string name="sign_in_to_comment">برای نظر دادن و پسندیدن وارد شوید</string>
     <string name="like">پسندیدن</string>
+    <string name="collapse_comments">بستن</string>
 </resources>

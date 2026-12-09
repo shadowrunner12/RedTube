@@ -63,6 +63,7 @@ object YouTubePlaybackHttp {
                 "Mozilla/5.0 (PlayStation; PlayStation 4/12.02) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Safari/605.1.15"
             "TVHTML5_SIMPLY" ->
                 "Mozilla/5.0 (PS4; Leanback Shell) Gecko/20100101 Firefox/65.0 LeanbackShell/01.00.01.75 Sony PS4/ (PS4, , no, CH)"
+            "ANDROID_VR" -> "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
             "ANDROID" -> "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip"
             "IOS" -> "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
             else -> OkHttpDownloader.USER_AGENT
@@ -139,7 +140,7 @@ object YouTubePlaybackHttp {
                 }
 
                 var response = chain.proceed(buildAttempt(usePost = true))
-                if (isVideoPlayback && req.method == "GET" && (response.code == 400 || response.code == 405)) {
+                if (isVideoPlayback && req.method == "GET" && (response.code == 400 || response.code == 403 || response.code == 405)) {
                     response.close()
                     response = chain.proceed(buildAttempt(usePost = false))
                 }
