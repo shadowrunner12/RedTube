@@ -48,3 +48,10 @@
 - Decoupled Related Videos (`PlayerUiState.relatedVideos`) via `InnerTubeAccountClient.getWatchNext` (`/youtubei/v1/next`, both signed-in and anonymous, with search fallback) so recommendations always render even if stream extraction fails.
 - Eliminated UI lag and device heating: moved `positionMs` out of `PlayerUiState` into a dedicated `StateFlow<Long>` collected only inside `MiniPlayerBar` (stopping 3x/sec root and `FullPlayerSheet` recompositions), removed the subtree `MutationObserver` from `WebVideoPlayer`, batched `relatedLikes` into a single state update, and stopped/cleared ExoPlayer buffers whenever `WebVideoPlayer` is active.
 
+
+## v1.0.15
+- Description and comment text are selectable (SelectionContainer); explicit "…more / Show less" toggle.
+- Gesture overlay no longer covers the controller seekbar (bottom 96dp excluded). Hold right half = 2x speed; hold left half = 2x rewind (repeated seeks while paused).
+- Comments auto-load once the video is ready; replies thread expand/collapse (NewPipe reply pages); signed-in like/post via `InnerTubeCommentClient` replaying params from YouTube's signed-in /next response (best effort).
+- Swiping the app away calls `PlayerController.shutdown()` from `PlaybackService.onTaskRemoved` and stops the service.
+- Network: DNS returns IPv4 only when available so player and googlevideo requests share an egress family (v2rayNG).

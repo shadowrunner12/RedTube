@@ -125,6 +125,11 @@ fun FullPlayerOverlay(
     onSeekTo: (Long) -> Unit = {},
     onLoadComments: () -> Unit = {},
     onLoadMoreComments: () -> Unit = {},
+    onToggleReplies: (CommentItem) -> Unit = {},
+    onLoadMoreReplies: (String) -> Unit = {},
+    onLikeComment: (String) -> Unit = {},
+    onPostComment: (String) -> Unit = {},
+    onClearPostResult: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val video = state.currentVideo ?: return
@@ -241,9 +246,41 @@ fun FullPlayerOverlay(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(top = 52.dp, bottom = 56.dp)
+                            .padding(top = 52.dp, bottom = 96.dp)
                     .pointerInput(video.id, settings.doubleTapSeekSeconds) {
                         detectTapGestures(
+                            onPress = { offset ->
+                                val rightSide = offset.x >= size.width / 2f
+                                var holding = false
+                                var prevSpeed = 1f
+                                var wasPlaying = true
+                                val holdJob = scope.launch {
+                                    delay(450L)
+                                    holding = true
+                                    prevSpeed = exoPlayer.playbackParameters.speed
+                                    wasPlaying = exoPlayer.playWhenReady
+                                    if (rightSide) {
+                                        exoPlayer.setPlaybackSpeed(2f)
+                                        gestureFeedback = "2x \u25B6\u25B6"
+                                    } else {
+                                        exoPlayer.playWhenReady = false
+                                        gestureFeedback = "\u25C0\u25C0 2x"
+                                        while (true) {
+                                            val target = (exoPlayer.currentPosition - 500L).coerceAtLeast(0L)
+                                            exoPlayer.seekTo(target)
+                                            if (target == 0L) break
+                                            delay(250L)
+                                        }
+                                    }
+                                }
+                                tryAwaitRelease()
+                                holdJob.cancel()
+                                if (holding) {
+                                    if (rightSide) exoPlayer.setPlaybackSpeed(prevSpeed)
+                                    else exoPlayer.playWhenReady = wasPlaying
+                                    gestureFeedback = null
+                                }
+                            },
                             onTap = {
                                 playerViewRef?.let { v ->
                                     if (v.isControllerFullyVisible) v.hideController() else v.showController()
@@ -639,7 +676,6 @@ fun FullPlayerOverlay(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 16.dp, vertical = 8.dp)
-                                        .clickable { expanded = !expanded }
                                 ) {
                                     Column(modifier = Modifier.padding(12.dp)) {
                                         Text(
@@ -647,11 +683,21 @@ fun FullPlayerOverlay(
                                             style = MaterialTheme.typography.titleSmall
                                         )
                                         Spacer(modifier = Modifier.height(4.dp))
+                                        // Selectable so parts can be highlighted/copied (long-press)
+                                        androidx.compose.foundation.text.selection.SelectionContainer {
+                                            Text(
+                                                text = description,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                maxLines = if (expanded) Int.MAX_VALUE else 3,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                         Text(
-                                            text = description,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            maxLines = if (expanded) Int.MAX_VALUE else 3,
-                                            overflow = TextOverflow.Ellipsis
+                                            text = stringResource(if (expanded) R.string.show_less else R.string.show_more),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            modifier = Modifier
+                                                .clickable { expanded = !expanded }
+                                                .padding(top = 6.dp, bottom = 2.dp)
                                         )
                                     }
                                 }
@@ -684,6 +730,45 @@ fun FullPlayerOverlay(
                                     text = stringResource(R.string.comments_label),
                                     style = MaterialTheme.typography.titleSmall
                                 )
+                                if (state.canComment) {
+                                    var draft by remember(video.id) { mutableStateOf("") }
+                                    androidx.compose.runtime.LaunchedEffect(state.commentPostResult) {
+                                        if (state.commentPostResult == true) draft = ""
+                                        if (state.commentPostResult != null) {
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(
+                                                    if (state.commentPostResult == true) R.string.comment_posted
+                                                    else R.string.comment_post_failed
+                                                ),
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                            onClearPostResult()
+                                        }
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                                    ) {
+                                        androidx.compose.material3.OutlinedTextField(
+                                            value = draft,
+                                            onValueChange = { draft = it },
+                                            placeholder = { Text(stringResource(R.string.add_comment_hint)) },
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(24.dp),
+                                            maxLines = 4
+                                        )
+                                        TextButton(
+                                            onClick = { onPostComment(draft) },
+                                            enabled = draft.isNotBlank() && !state.commentPosting
+                                        ) { Text(stringResource(R.string.post_comment)) }
+                                    }
+                                } else if (onSignIn != null && !state.commentsDisabled) {
+                                    TextButton(onClick = onSignIn) { Text(stringResource(R.string.sign_in_to_comment)) }
+                                }
+                                androidx.compose.runtime.LaunchedEffect(video.id, state.streamDetails != null) {
+                                    if (state.streamDetails != null) onLoadComments()
+                                }
                                 when {
                                     state.commentsLoading && state.comments.isEmpty() -> {
                                         CircularProgressIndicator(modifier = Modifier.padding(vertical = 12.dp).size(24.dp))
@@ -710,7 +795,38 @@ fun FullPlayerOverlay(
                             }
                         }
                         itemsIndexed(state.comments, key = { index, comment -> "c$index-${comment.id}" }) { _, comment ->
-                            CommentRow(comment)
+                            CommentRow(
+                                comment = comment,
+                                liked = comment.id in state.likedComments,
+                                canLike = comment.id in state.likeableComments,
+                                onLike = { onLikeComment(comment.id) }
+                            )
+                            if (comment.replyCount > 0 && comment.repliesPage != null) {
+                                val expandedReplies = comment.id in state.expandedReplies
+                                TextButton(
+                                    onClick = { onToggleReplies(comment) },
+                                    modifier = Modifier.padding(start = 52.dp)
+                                ) {
+                                    Text(
+                                        if (expandedReplies) stringResource(R.string.hide_replies)
+                                        else stringResource(R.string.view_replies, comment.replyCount)
+                                    )
+                                }
+                                if (expandedReplies) {
+                                    Column(modifier = Modifier.padding(start = 40.dp)) {
+                                        state.replies[comment.id].orEmpty().forEach { reply ->
+                                            CommentRow(comment = reply, liked = false, canLike = false, onLike = {})
+                                        }
+                                        if (comment.id in state.repliesLoading) {
+                                            CircularProgressIndicator(modifier = Modifier.padding(12.dp).size(20.dp))
+                                        } else if (state.repliesNext.containsKey(comment.id)) {
+                                            TextButton(onClick = { onLoadMoreReplies(comment.id) }) {
+                                                Text(stringResource(R.string.load_more_replies))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                         if (state.commentsNextPage != null && state.comments.isNotEmpty()) {
                             item(key = "comments_more") {
@@ -867,7 +983,7 @@ fun FullPlayerOverlay(
 }
 
 @Composable
-private fun CommentRow(comment: CommentItem) {
+private fun CommentRow(comment: CommentItem, liked: Boolean, canLike: Boolean, onLike: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -900,18 +1016,27 @@ private fun CommentRow(comment: CommentItem) {
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(2.dp))
-            Text(text = comment.text, style = MaterialTheme.typography.bodyMedium)
-            val meta = listOfNotNull(
-                comment.likes.takeIf { it > 0 }?.let { "\uD83D\uDC4D ${BidiUtils.formatCount(it.toLong())}" },
-                comment.replyCount.takeIf { it > 0 }?.let { "\u21A9 ${BidiUtils.formatCount(it.toLong())}" }
-            ).joinToString("   ")
-            if (meta.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = meta,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(text = comment.text, style = MaterialTheme.typography.bodyMedium)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val likeCount = comment.likes + if (liked) 1 else 0
+                IconButton(onClick = onLike, enabled = canLike && !liked, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.ThumbUp,
+                        contentDescription = stringResource(R.string.like),
+                        modifier = Modifier.size(18.dp),
+                        tint = if (liked) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (likeCount > 0) {
+                    Text(
+                        text = BidiUtils.formatCount(likeCount.toLong()),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }

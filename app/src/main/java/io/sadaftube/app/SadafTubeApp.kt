@@ -36,8 +36,14 @@ class AppContainer(application: Application) {
             // player request and the stream request on the same address family
             .dns(object : Dns {
                 override fun lookup(hostname: String): List<InetAddress> =
-                    Dns.SYSTEM.lookup(hostname).sortedBy { if (it is Inet4Address) 0 else 1 }
+                    Dns.SYSTEM.lookup(hostname).let { all ->
+                        // Proxy/VPN clients (v2rayNG etc.) often egress IPv4 and IPv6 through different
+                        // exits; signed googlevideo URLs then 403. Stick to one family (IPv4 when possible).
+                        val v4 = all.filterIsInstance<Inet4Address>()
+                        if (v4.isNotEmpty()) v4 else all
+                    }
             })
+            .retryOnConnectionFailure(true)
             .build()
     }
 
@@ -51,6 +57,10 @@ class AppContainer(application: Application) {
 
     val accountClient: InnerTubeAccountClient by lazy {
         InnerTubeAccountClient(okHttpClient, sessionStore, cipherSolver)
+    }
+
+    val commentClient: io.sadaftube.app.data.auth.InnerTubeCommentClient by lazy {
+        io.sadaftube.app.data.auth.InnerTubeCommentClient(okHttpClient, sessionStore)
     }
 
     val database: SadafDatabase by lazy {
@@ -114,7 +124,9 @@ class AppContainer(application: Application) {
             libraryRepository = libraryRepository,
             watchNextFallback = { videoId ->
                 accountClient.getWatchNext(videoId, allowCookies = !isIncognitoActive).relatedVideos
-            }
+            },
+            commentClient = commentClient,
+            isSignedIn = { sessionStore.session.value != null && !isIncognitoActive }
         )
     }
 }

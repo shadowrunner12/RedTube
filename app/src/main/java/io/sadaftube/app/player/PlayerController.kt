@@ -61,6 +61,15 @@ data class PlayerUiState(
     val commentsLoaded: Boolean = false,
     val commentsDisabled: Boolean = false,
     val commentsError: Boolean = false,
+    val replies: Map<String, List<CommentItem>> = emptyMap(),
+    val repliesNext: Map<String, Page> = emptyMap(),
+    val expandedReplies: Set<String> = emptySet(),
+    val repliesLoading: Set<String> = emptySet(),
+    val likedComments: Set<String> = emptySet(),
+    val likeableComments: Set<String> = emptySet(),
+    val canComment: Boolean = false,
+    val commentPosting: Boolean = false,
+    val commentPostResult: Boolean? = null,
     val sponsorSegments: List<SponsorSegment> = emptyList(),
     val lastSkippedCategory: String? = null,
     val isOfflinePlayback: Boolean = false,
@@ -79,13 +88,16 @@ data class PlayerUiState(
 @OptIn(UnstableApi::class)
 class PlayerController(
     context: Context,
-    okHttpClient: OkHttpClient,
+    private val okHttpClient: OkHttpClient,
     private val extractorService: YouTubeExtractorService,
     private val sponsorBlockClient: SponsorBlockClient,
     private val dislikeClient: ReturnYouTubeDislikeClient,
     private val libraryRepository: LibraryRepository,
-    private val watchNextFallback: (suspend (String) -> List<VideoItem>)? = null
+    private val watchNextFallback: (suspend (String) -> List<VideoItem>)? = null,
+    private val commentClient: io.sadaftube.app.data.auth.InnerTubeCommentClient? = null,
+    private val isSignedIn: () -> Boolean = { false }
 ) {
+    private var commentToolkit: io.sadaftube.app.data.auth.CommentToolkit? = null
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -291,6 +303,7 @@ class PlayerController(
     fun playVideo(video: VideoItem, audioOnly: Boolean = false, expand: Boolean = true) {
         loadJob?.cancel()
         commentsJob?.cancel()
+        commentToolkit = null
         autoRefreshedVideoId = null
         sponsorBlockHandler.clear()
         _positionMs.value = 0L
@@ -310,6 +323,15 @@ class PlayerController(
                 commentsLoaded = false,
                 commentsDisabled = false,
                 commentsError = false,
+                replies = emptyMap(),
+                repliesNext = emptyMap(),
+                expandedReplies = emptySet(),
+                repliesLoading = emptySet(),
+                likedComments = emptySet(),
+                likeableComments = emptySet(),
+                canComment = false,
+                commentPosting = false,
+                commentPostResult = null,
                 sponsorSegments = emptyList(),
                 lastSkippedCategory = null,
                 isOfflinePlayback = false,
@@ -401,6 +423,7 @@ class PlayerController(
                             commentsLoaded = true
                         )
                     }
+                    loadCommentToolkit(video.id)
                 }
                 .onFailure {
                     _uiState.update { s ->
@@ -412,6 +435,99 @@ class PlayerController(
                     }
                 }
         }
+    }
+
+    private fun loadCommentToolkit(videoId: String) {
+        val client = commentClient ?: return
+        if (!isSignedIn()) return
+        scope.launch {
+            client.loadToolkit(videoId).onSuccess { kit ->
+                commentToolkit = kit
+                _uiState.update { s ->
+                    if (s.currentVideo?.id != videoId) s else s.copy(
+                        canComment = kit.createParams != null,
+                        likeableComments = kit.likeActions.keys
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleReplies(comment: CommentItem) {
+        val id = comment.id
+        val state = _uiState.value
+        if (id in state.expandedReplies) {
+            _uiState.update { it.copy(expandedReplies = it.expandedReplies - id) }
+            return
+        }
+        _uiState.update { it.copy(expandedReplies = it.expandedReplies + id) }
+        if (state.replies.containsKey(id)) return
+        val page = comment.repliesPage ?: return
+        fetchReplies(id, page)
+    }
+
+    fun loadMoreReplies(commentId: String) {
+        val page = _uiState.value.repliesNext[commentId] ?: return
+        fetchReplies(commentId, page)
+    }
+
+    private fun fetchReplies(commentId: String, page: Page) {
+        val video = _uiState.value.currentVideo ?: return
+        if (commentId in _uiState.value.repliesLoading) return
+        _uiState.update { it.copy(repliesLoading = it.repliesLoading + commentId) }
+        scope.launch {
+            extractorService.getMoreComments(video.id, page)
+                .onSuccess { more ->
+                    _uiState.update { s ->
+                        if (s.currentVideo?.id != video.id) s else s.copy(
+                            replies = s.replies + (commentId to (s.replies[commentId].orEmpty() + more.comments)),
+                            repliesNext = if (more.nextPage != null) s.repliesNext + (commentId to more.nextPage)
+                                else s.repliesNext - commentId,
+                            repliesLoading = s.repliesLoading - commentId
+                        )
+                    }
+                }
+                .onFailure {
+                    _uiState.update { s -> s.copy(repliesLoading = s.repliesLoading - commentId) }
+                }
+        }
+    }
+
+    fun toggleCommentLike(commentId: String) {
+        val action = commentToolkit?.likeActions?.get(commentId) ?: return
+        val client = commentClient ?: return
+        val wasLiked = commentId in _uiState.value.likedComments
+        if (wasLiked) {
+            // un-liking needs a different token we do not have; keep the UI honest
+            return
+        }
+        _uiState.update { it.copy(likedComments = it.likedComments + commentId) }
+        scope.launch {
+            client.performAction(action).onFailure {
+                _uiState.update { s -> s.copy(likedComments = s.likedComments - commentId) }
+            }
+        }
+    }
+
+    fun postComment(text: String) {
+        val params = commentToolkit?.createParams ?: return
+        val client = commentClient ?: return
+        val body = text.trim()
+        if (body.isEmpty() || _uiState.value.commentPosting) return
+        _uiState.update { it.copy(commentPosting = true, commentPostResult = null) }
+        scope.launch {
+            val ok = client.postComment(params, body).isSuccess
+            _uiState.update { it.copy(commentPosting = false, commentPostResult = ok) }
+            if (ok) {
+                // reload so the new comment shows up on top
+                _uiState.update { it.copy(commentsLoaded = false, comments = emptyList()) }
+                loadComments()
+            }
+        }
+    }
+
+    fun clearCommentPostResult() {
+        _uiState.update { it.copy(commentPostResult = null) }
     }
 
     fun loadMoreComments() {
@@ -667,6 +783,21 @@ class PlayerController(
         sponsorBlockHandler.clear()
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
+        _positionMs.value = 0L
+        _uiState.value = PlayerUiState(originalAudioLocked = currentSettings.originalAudioLock)
+    }
+
+    /** Called when the app task is swiped away: stop playback and every in-flight load. */
+    fun shutdown() {
+        loadJob?.cancel()
+        commentsJob?.cancel()
+        progressJob?.cancel()
+        skipToastJob?.cancel()
+        sponsorBlockHandler.clear()
+        exoPlayer.playWhenReady = false
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
+        okHttpClient.dispatcher.cancelAll()
         _positionMs.value = 0L
         _uiState.value = PlayerUiState(originalAudioLocked = currentSettings.originalAudioLock)
     }

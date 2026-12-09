@@ -11,7 +11,8 @@ data class CommentItem(
     val date: String,
     val replyCount: Int,
     val pinned: Boolean,
-    val byUploader: Boolean
+    val byUploader: Boolean,
+    val repliesPage: org.schabi.newpipe.extractor.Page? = null
 )
 
 /** Reads chapter timestamps ("0:00 Intro") out of a video description, same rules YouTube uses. */

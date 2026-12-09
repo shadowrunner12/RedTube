@@ -571,7 +571,12 @@ private fun SadafTubeRoot(
                 },
                 onSeekTo = { ms -> container.playerController.seekTo(ms) },
                 onLoadComments = { container.playerController.loadComments() },
-                onLoadMoreComments = { container.playerController.loadMoreComments() }
+                onLoadMoreComments = { container.playerController.loadMoreComments() },
+                onToggleReplies = { container.playerController.toggleReplies(it) },
+                onLoadMoreReplies = { container.playerController.loadMoreReplies(it) },
+                onLikeComment = { container.playerController.toggleCommentLike(it) },
+                onPostComment = { container.playerController.postComment(it) },
+                onClearPostResult = { container.playerController.clearCommentPostResult() }
             )
         }
     }

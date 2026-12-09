@@ -370,7 +370,8 @@ class YouTubeExtractorService(
             date = textualUploadDate.orEmpty(),
             replyCount = replyCount,
             pinned = isPinned,
-            byUploader = isChannelOwner
+            byUploader = isChannelOwner,
+            repliesPage = replies
         )
     }
 

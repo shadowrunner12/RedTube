@@ -176,4 +176,15 @@
     <string name="sb_cat_interaction">یادآوری لایک و سابسکرایب</string>
     <string name="sb_cat_intro">اینترو</string>
     <string name="sb_cat_outro">اوترو و کارت‌های پایانی</string>
+    <string name="show_more">…بیشتر</string>
+    <string name="show_less">کمتر</string>
+    <string name="hide_replies">پنهان کردن پاسخ‌ها</string>
+    <string name="view_replies">مشاهده %1$d پاسخ</string>
+    <string name="load_more_replies">پاسخ‌های بیشتر</string>
+    <string name="add_comment_hint">افزودن نظر…</string>
+    <string name="post_comment">ارسال</string>
+    <string name="comment_posted">نظر ارسال شد</string>
+    <string name="comment_post_failed">ارسال نظر ناموفق بود</string>
+    <string name="sign_in_to_comment">برای نظر دادن و پسندیدن وارد شوید</string>
+    <string name="like">پسندیدن</string>
 </resources>

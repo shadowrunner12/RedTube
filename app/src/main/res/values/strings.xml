@@ -176,4 +176,15 @@
     <string name="sb_cat_interaction">Like / subscribe reminders</string>
     <string name="sb_cat_intro">Intro</string>
     <string name="sb_cat_outro">Outro and end cards</string>
+    <string name="show_more">…more</string>
+    <string name="show_less">Show less</string>
+    <string name="hide_replies">Hide replies</string>
+    <string name="view_replies">View %1$d replies</string>
+    <string name="load_more_replies">More replies</string>
+    <string name="add_comment_hint">Add a comment…</string>
+    <string name="post_comment">Post</string>
+    <string name="comment_posted">Comment posted</string>
+    <string name="comment_post_failed">Could not post the comment</string>
+    <string name="sign_in_to_comment">Sign in to comment and like</string>
+    <string name="like">Like</string>
 </resources>
