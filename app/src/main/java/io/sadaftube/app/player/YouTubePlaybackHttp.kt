@@ -11,6 +11,7 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import io.sadaftube.app.data.extractor.OkHttpDownloader
+import io.sadaftube.app.data.network.NetDiag
 import io.sadaftube.app.domain.model.StreamOption
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -143,6 +144,10 @@ object YouTubePlaybackHttp {
                 if (isVideoPlayback && req.method == "GET" && (response.code == 400 || response.code == 403 || response.code == 405)) {
                     response.close()
                     response = chain.proceed(buildAttempt(usePost = false))
+                }
+                if (isVideoPlayback && !response.isSuccessful) {
+                    NetDiag.lastFailure = "HTTP ${response.code} c=$clientParam " +
+                        "urlIp=${req.url.queryParameter("ip") ?: "?"} dns=${NetDiag.resolvedFor(req.url.host)}"
                 }
                 // Media3 OkHttpDataSource skips `dataSpec.position` bytes whenever response.code == 200
                 // and position > 0, assuming the server ignored Range and returned the full file.

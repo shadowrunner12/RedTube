@@ -18,26 +18,22 @@ import io.sadaftube.app.data.network.SponsorBlockClient
 import io.sadaftube.app.data.preferences.SettingsRepository
 import io.sadaftube.app.data.repository.LibraryRepository
 import io.sadaftube.app.player.PlayerController
-import okhttp3.Dns
+import io.sadaftube.app.data.network.GoogleVideoDns
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 import java.io.File
-import java.net.Inet4Address
-import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 
 class AppContainer(application: Application) {
+    val googleVideoDns = GoogleVideoDns()
+
     val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
-            // Prefer IPv4 first so player and googlevideo share an address family when IPv4 works,
-            // while keeping IPv6 in the list as fallback (needed by some VPNs like Proton VPN).
-            .dns(object : Dns {
-                override fun lookup(hostname: String): List<InetAddress> =
-                    Dns.SYSTEM.lookup(hostname).sortedBy { if (it is Inet4Address) 0 else 1 }
-            })
+            // IPv4 first, and googlevideo hosts resolved over HTTPS so they follow the VPN exit
+            .dns(googleVideoDns)
             .retryOnConnectionFailure(true)
             .build()
     }
@@ -122,7 +118,10 @@ class AppContainer(application: Application) {
             },
             commentClient = commentClient,
             isSignedIn = { sessionStore.session.value != null && !isIncognitoActive },
-            onResetNetworkState = { accountClient.resetNetworkState() }
+            onResetNetworkState = {
+                accountClient.resetNetworkState()
+                googleVideoDns.clear()
+            }
         )
     }
 }

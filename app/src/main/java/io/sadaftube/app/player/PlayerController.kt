@@ -203,7 +203,8 @@ class PlayerController(
                         isLoading = false,
                         isBuffering = false,
                         errorMessage = (error.localizedMessage ?: "Playback error") +
-                            (http?.let { c -> " (HTTP $c)" } ?: "")
+                            (http?.let { c -> " (HTTP $c)" } ?: "") +
+                            (io.sadaftube.app.data.network.NetDiag.lastFailure?.let { d -> "\n$d" } ?: "")
                     )
                 }
             }
