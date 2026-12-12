@@ -29,7 +29,7 @@ class AppContainer(application: Application) {
 
     val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
             // IPv4 first, and googlevideo hosts resolved over HTTPS so they follow the VPN exit
@@ -121,7 +121,8 @@ class AppContainer(application: Application) {
             onResetNetworkState = {
                 accountClient.resetNetworkState()
                 googleVideoDns.clear()
-            }
+            },
+            onRotateNetworkFamily = { googleVideoDns.rotate() }
         )
     }
 }

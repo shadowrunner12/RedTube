@@ -140,7 +140,15 @@ object YouTubePlaybackHttp {
                     return b.build()
                 }
 
-                var response = chain.proceed(buildAttempt(usePost = true))
+                var response = try {
+                    chain.proceed(buildAttempt(usePost = true))
+                } catch (e: java.io.IOException) {
+                    if (isVideoPlayback) {
+                        NetDiag.lastFailure = "${e.javaClass.simpleName} ${e.message?.take(50).orEmpty()} " +
+                            "dns=${NetDiag.resolvedFor(req.url.host)}"
+                    }
+                    throw e
+                }
                 if (isVideoPlayback && req.method == "GET" && (response.code == 400 || response.code == 403 || response.code == 405)) {
                     response.close()
                     response = chain.proceed(buildAttempt(usePost = false))

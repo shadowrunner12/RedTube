@@ -11,6 +11,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.Inet4Address
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -35,7 +36,34 @@ object NetDiag {
  * routed outside the tunnel while the player request goes through it. Resolving those hosts over
  * HTTPS from inside the tunnel returns nodes near the VPN exit, so both requests leave from one place.
  */
+enum class FamilyMode(val label: String) {
+    AUTO("IPv4 first"),
+    IPV4_ONLY("IPv4 only"),
+    IPV6_ONLY("IPv6 only")
+}
+
 class GoogleVideoDns : Dns {
+    @Volatile
+    var mode: FamilyMode = FamilyMode.AUTO
+        private set
+
+    /** Moves to the next address-family mode (auto -> v4 only -> v6 only -> auto) and returns its label. */
+    fun rotate(): String {
+        mode = when (mode) {
+            FamilyMode.AUTO -> FamilyMode.IPV4_ONLY
+            FamilyMode.IPV4_ONLY -> FamilyMode.IPV6_ONLY
+            FamilyMode.IPV6_ONLY -> FamilyMode.AUTO
+        }
+        cache.clear()
+        return mode.label
+    }
+
+    private fun List<InetAddress>.byMode(): List<InetAddress> = when (mode) {
+        FamilyMode.AUTO -> sortedBy { if (it is Inet4Address) 0 else 1 }
+        FamilyMode.IPV4_ONLY -> filterIsInstance<Inet4Address>().ifEmpty { this }
+        FamilyMode.IPV6_ONLY -> filterIsInstance<Inet6Address>().ifEmpty { this }
+    }
+
     private class Entry(val addresses: List<InetAddress>, val expiresAtMs: Long)
 
     private val cache = ConcurrentHashMap<String, Entry>()
@@ -49,32 +77,34 @@ class GoogleVideoDns : Dns {
         val system = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrElse { emptyList() }
         if (!isVideoHost) {
             if (system.isEmpty()) throw java.net.UnknownHostException(hostname)
-            return system.sortedBy { if (it is Inet4Address) 0 else 1 }
+            return system.byMode()
         }
         val remote = resolveOverHttps(hostname)
-        val all = (remote + system).distinct().sortedBy { if (it is Inet4Address) 0 else 1 }
+        val all = (remote + system).distinct().byMode()
         if (all.isEmpty()) throw java.net.UnknownHostException(hostname)
-        NetDiag.noteResolved(hostname, if (remote.isNotEmpty()) "doh" else "system", all)
+        NetDiag.noteResolved(hostname, "${mode.label}/${if (remote.isNotEmpty()) "doh" else "system"}", all)
         return all
     }
 
     private fun resolveOverHttps(host: String): List<InetAddress> {
         val now = System.currentTimeMillis()
-        cache[host]?.takeIf { it.expiresAtMs > now }?.let { return it.addresses }
+        val wantV6 = mode == FamilyMode.IPV6_ONLY
+        val key = if (wantV6) "$host#6" else host
+        cache[key]?.takeIf { it.expiresAtMs > now }?.let { return it.addresses }
         for (endpoint in ENDPOINTS) {
-            val found = runCatching { query(endpoint, host) }.getOrNull().orEmpty()
+            val found = runCatching { query(endpoint, host, wantV6) }.getOrNull().orEmpty()
             if (found.isNotEmpty()) {
-                cache[host] = Entry(found, now + CACHE_MS)
+                cache[key] = Entry(found, now + CACHE_MS)
                 return found
             }
         }
         return emptyList()
     }
 
-    private fun query(endpoint: String, host: String): List<InetAddress> {
+    private fun query(endpoint: String, host: String, ipv6: Boolean): List<InetAddress> {
         val url = endpoint.toHttpUrl().newBuilder()
             .addQueryParameter("name", host)
-            .addQueryParameter("type", "A")
+            .addQueryParameter("type", if (ipv6) "AAAA" else "A")
             .build()
         val request = Request.Builder().url(url).header("Accept", "application/dns-json").build()
         dohClient.newCall(request).execute().use { response ->
@@ -84,7 +114,7 @@ class GoogleVideoDns : Dns {
             val answers = root["Answer"] as? JsonArray ?: return emptyList()
             return answers.mapNotNull { element ->
                 val record = element as? JsonObject ?: return@mapNotNull null
-                if (record["type"]?.jsonPrimitive?.intOrNull != 1) return@mapNotNull null
+                if (record["type"]?.jsonPrimitive?.intOrNull != (if (ipv6) 28 else 1)) return@mapNotNull null
                 val ip = record["data"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
                 runCatching { InetAddress.getByName(ip) }.getOrNull()
             }

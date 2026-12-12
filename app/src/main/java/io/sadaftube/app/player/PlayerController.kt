@@ -96,7 +96,8 @@ class PlayerController(
     private val watchNextFallback: (suspend (String) -> List<VideoItem>)? = null,
     private val commentClient: io.sadaftube.app.data.auth.InnerTubeCommentClient? = null,
     private val isSignedIn: () -> Boolean = { false },
-    private val onResetNetworkState: (() -> Unit)? = null
+    private val onResetNetworkState: (() -> Unit)? = null,
+    private val onRotateNetworkFamily: (() -> String)? = null
 ) {
     private var commentToolkit: io.sadaftube.app.data.auth.CommentToolkit? = null
     private val appContext = context.applicationContext
@@ -117,6 +118,8 @@ class PlayerController(
     private val defaultDataSourceFactory = DefaultDataSource.Factory(appContext, okHttpDataSourceFactory)
     private val failedUrls = mutableSetOf<String>()
     private var autoRefreshedVideoId: String? = null
+    private var familyVideoId: String? = null
+    private var familyAttempts = 0
 
     val exoPlayer: ExoPlayer = ExoPlayer.Builder(appContext)
         .setMediaSourceFactory(DefaultMediaSourceFactory(defaultDataSourceFactory))
@@ -169,6 +172,26 @@ class PlayerController(
             override fun onPlayerError(error: PlaybackException) {
                 val details = _uiState.value.streamDetails
                 val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                // Network-level failures: some VPNs (v2rayNG with IPv4 + IPv6) send the player request and
+                // the stream request out through different routes, so try each address family in turn.
+                if (details != null && onRotateNetworkFamily != null && error.errorCode in 2000..2999) {
+                    if (familyVideoId != details.video.id) {
+                        familyVideoId = details.video.id
+                        familyAttempts = 0
+                    }
+                    if (familyAttempts < 3) {
+                        familyAttempts++
+                        val reason = io.sadaftube.app.data.network.NetDiag.lastFailure ?: error.errorCodeName
+                        val label = onRotateNetworkFamily.invoke()
+                        android.widget.Toast.makeText(
+                            appContext,
+                            "Network: $reason\nTrying $label",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                        retryCurrent()
+                        return
+                    }
+                }
                 if (details != null) {
                     _uiState.value.selectedQuality?.let { failedUrls.add(it.url) }
                     val next = details.muxedStreams
@@ -194,6 +217,9 @@ class PlayerController(
                         retryCurrent()
                         return
                     }
+                }
+                io.sadaftube.app.data.network.NetDiag.lastFailure?.let { d ->
+                    android.widget.Toast.makeText(appContext, "Network: $d", android.widget.Toast.LENGTH_LONG).show()
                 }
                 val http = generateSequence(error.cause) { it.cause }
                     .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()

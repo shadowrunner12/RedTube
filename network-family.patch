@@ -1,0 +1,203 @@
+diff --git a/app/src/main/java/io/sadaftube/app/SadafTubeApp.kt b/app/src/main/java/io/sadaftube/app/SadafTubeApp.kt
+index dd348d3..7996275 100644
+--- a/app/src/main/java/io/sadaftube/app/SadafTubeApp.kt
++++ b/app/src/main/java/io/sadaftube/app/SadafTubeApp.kt
+@@ -29,7 +29,7 @@ class AppContainer(application: Application) {
+ 
+     val okHttpClient: OkHttpClient by lazy {
+         OkHttpClient.Builder()
+-            .connectTimeout(20, TimeUnit.SECONDS)
++            .connectTimeout(10, TimeUnit.SECONDS)
+             .readTimeout(30, TimeUnit.SECONDS)
+             .writeTimeout(20, TimeUnit.SECONDS)
+             // IPv4 first, and googlevideo hosts resolved over HTTPS so they follow the VPN exit
+@@ -121,7 +121,8 @@ class AppContainer(application: Application) {
+             onResetNetworkState = {
+                 accountClient.resetNetworkState()
+                 googleVideoDns.clear()
+-            }
++            },
++            onRotateNetworkFamily = { googleVideoDns.rotate() }
+         )
+     }
+ }
+diff --git a/app/src/main/java/io/sadaftube/app/data/network/GoogleVideoDns.kt b/app/src/main/java/io/sadaftube/app/data/network/GoogleVideoDns.kt
+index ef859a9..2d26d5c 100644
+--- a/app/src/main/java/io/sadaftube/app/data/network/GoogleVideoDns.kt
++++ b/app/src/main/java/io/sadaftube/app/data/network/GoogleVideoDns.kt
+@@ -11,6 +11,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
+ import okhttp3.OkHttpClient
+ import okhttp3.Request
+ import java.net.Inet4Address
++import java.net.Inet6Address
+ import java.net.InetAddress
+ import java.util.concurrent.ConcurrentHashMap
+ import java.util.concurrent.TimeUnit
+@@ -35,7 +36,34 @@ object NetDiag {
+  * routed outside the tunnel while the player request goes through it. Resolving those hosts over
+  * HTTPS from inside the tunnel returns nodes near the VPN exit, so both requests leave from one place.
+  */
++enum class FamilyMode(val label: String) {
++    AUTO("IPv4 first"),
++    IPV4_ONLY("IPv4 only"),
++    IPV6_ONLY("IPv6 only")
++}
++
+ class GoogleVideoDns : Dns {
++    @Volatile
++    var mode: FamilyMode = FamilyMode.AUTO
++        private set
++
++    /** Moves to the next address-family mode (auto -> v4 only -> v6 only -> auto) and returns its label. */
++    fun rotate(): String {
++        mode = when (mode) {
++            FamilyMode.AUTO -> FamilyMode.IPV4_ONLY
++            FamilyMode.IPV4_ONLY -> FamilyMode.IPV6_ONLY
++            FamilyMode.IPV6_ONLY -> FamilyMode.AUTO
++        }
++        cache.clear()
++        return mode.label
++    }
++
++    private fun List<InetAddress>.byMode(): List<InetAddress> = when (mode) {
++        FamilyMode.AUTO -> sortedBy { if (it is Inet4Address) 0 else 1 }
++        FamilyMode.IPV4_ONLY -> filterIsInstance<Inet4Address>().ifEmpty { this }
++        FamilyMode.IPV6_ONLY -> filterIsInstance<Inet6Address>().ifEmpty { this }
++    }
++
+     private class Entry(val addresses: List<InetAddress>, val expiresAtMs: Long)
+ 
+     private val cache = ConcurrentHashMap<String, Entry>()
+@@ -49,32 +77,34 @@ class GoogleVideoDns : Dns {
+         val system = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrElse { emptyList() }
+         if (!isVideoHost) {
+             if (system.isEmpty()) throw java.net.UnknownHostException(hostname)
+-            return system.sortedBy { if (it is Inet4Address) 0 else 1 }
++            return system.byMode()
+         }
+         val remote = resolveOverHttps(hostname)
+-        val all = (remote + system).distinct().sortedBy { if (it is Inet4Address) 0 else 1 }
++        val all = (remote + system).distinct().byMode()
+         if (all.isEmpty()) throw java.net.UnknownHostException(hostname)
+-        NetDiag.noteResolved(hostname, if (remote.isNotEmpty()) "doh" else "system", all)
++        NetDiag.noteResolved(hostname, "${mode.label}/${if (remote.isNotEmpty()) "doh" else "system"}", all)
+         return all
+     }
+ 
+     private fun resolveOverHttps(host: String): List<InetAddress> {
+         val now = System.currentTimeMillis()
+-        cache[host]?.takeIf { it.expiresAtMs > now }?.let { return it.addresses }
++        val wantV6 = mode == FamilyMode.IPV6_ONLY
++        val key = if (wantV6) "$host#6" else host
++        cache[key]?.takeIf { it.expiresAtMs > now }?.let { return it.addresses }
+         for (endpoint in ENDPOINTS) {
+-            val found = runCatching { query(endpoint, host) }.getOrNull().orEmpty()
++            val found = runCatching { query(endpoint, host, wantV6) }.getOrNull().orEmpty()
+             if (found.isNotEmpty()) {
+-                cache[host] = Entry(found, now + CACHE_MS)
++                cache[key] = Entry(found, now + CACHE_MS)
+                 return found
+             }
+         }
+         return emptyList()
+     }
+ 
+-    private fun query(endpoint: String, host: String): List<InetAddress> {
++    private fun query(endpoint: String, host: String, ipv6: Boolean): List<InetAddress> {
+         val url = endpoint.toHttpUrl().newBuilder()
+             .addQueryParameter("name", host)
+-            .addQueryParameter("type", "A")
++            .addQueryParameter("type", if (ipv6) "AAAA" else "A")
+             .build()
+         val request = Request.Builder().url(url).header("Accept", "application/dns-json").build()
+         dohClient.newCall(request).execute().use { response ->
+@@ -84,7 +114,7 @@ class GoogleVideoDns : Dns {
+             val answers = root["Answer"] as? JsonArray ?: return emptyList()
+             return answers.mapNotNull { element ->
+                 val record = element as? JsonObject ?: return@mapNotNull null
+-                if (record["type"]?.jsonPrimitive?.intOrNull != 1) return@mapNotNull null
++                if (record["type"]?.jsonPrimitive?.intOrNull != (if (ipv6) 28 else 1)) return@mapNotNull null
+                 val ip = record["data"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                 runCatching { InetAddress.getByName(ip) }.getOrNull()
+             }
+diff --git a/app/src/main/java/io/sadaftube/app/player/PlayerController.kt b/app/src/main/java/io/sadaftube/app/player/PlayerController.kt
+index ce1c62c..67e02e6 100644
+--- a/app/src/main/java/io/sadaftube/app/player/PlayerController.kt
++++ b/app/src/main/java/io/sadaftube/app/player/PlayerController.kt
+@@ -96,7 +96,8 @@ class PlayerController(
+     private val watchNextFallback: (suspend (String) -> List<VideoItem>)? = null,
+     private val commentClient: io.sadaftube.app.data.auth.InnerTubeCommentClient? = null,
+     private val isSignedIn: () -> Boolean = { false },
+-    private val onResetNetworkState: (() -> Unit)? = null
++    private val onResetNetworkState: (() -> Unit)? = null,
++    private val onRotateNetworkFamily: (() -> String)? = null
+ ) {
+     private var commentToolkit: io.sadaftube.app.data.auth.CommentToolkit? = null
+     private val appContext = context.applicationContext
+@@ -117,6 +118,8 @@ class PlayerController(
+     private val defaultDataSourceFactory = DefaultDataSource.Factory(appContext, okHttpDataSourceFactory)
+     private val failedUrls = mutableSetOf<String>()
+     private var autoRefreshedVideoId: String? = null
++    private var familyVideoId: String? = null
++    private var familyAttempts = 0
+ 
+     val exoPlayer: ExoPlayer = ExoPlayer.Builder(appContext)
+         .setMediaSourceFactory(DefaultMediaSourceFactory(defaultDataSourceFactory))
+@@ -169,6 +172,26 @@ class PlayerController(
+             override fun onPlayerError(error: PlaybackException) {
+                 val details = _uiState.value.streamDetails
+                 val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
++                // Network-level failures: some VPNs (v2rayNG with IPv4 + IPv6) send the player request and
++                // the stream request out through different routes, so try each address family in turn.
++                if (details != null && onRotateNetworkFamily != null && error.errorCode in 2000..2999) {
++                    if (familyVideoId != details.video.id) {
++                        familyVideoId = details.video.id
++                        familyAttempts = 0
++                    }
++                    if (familyAttempts < 3) {
++                        familyAttempts++
++                        val reason = io.sadaftube.app.data.network.NetDiag.lastFailure ?: error.errorCodeName
++                        val label = onRotateNetworkFamily.invoke()
++                        android.widget.Toast.makeText(
++                            appContext,
++                            "Network: $reason\nTrying $label",
++                            android.widget.Toast.LENGTH_LONG
++                        ).show()
++                        retryCurrent()
++                        return
++                    }
++                }
+                 if (details != null) {
+                     _uiState.value.selectedQuality?.let { failedUrls.add(it.url) }
+                     val next = details.muxedStreams
+@@ -195,6 +218,9 @@ class PlayerController(
+                         return
+                     }
+                 }
++                io.sadaftube.app.data.network.NetDiag.lastFailure?.let { d ->
++                    android.widget.Toast.makeText(appContext, "Network: $d", android.widget.Toast.LENGTH_LONG).show()
++                }
+                 val http = generateSequence(error.cause) { it.cause }
+                     .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                     .firstOrNull()?.responseCode
+diff --git a/app/src/main/java/io/sadaftube/app/player/YouTubePlaybackHttp.kt b/app/src/main/java/io/sadaftube/app/player/YouTubePlaybackHttp.kt
+index 0cb6b53..16eb119 100644
+--- a/app/src/main/java/io/sadaftube/app/player/YouTubePlaybackHttp.kt
++++ b/app/src/main/java/io/sadaftube/app/player/YouTubePlaybackHttp.kt
+@@ -140,7 +140,15 @@ object YouTubePlaybackHttp {
+                     return b.build()
+                 }
+ 
+-                var response = chain.proceed(buildAttempt(usePost = true))
++                var response = try {
++                    chain.proceed(buildAttempt(usePost = true))
++                } catch (e: java.io.IOException) {
++                    if (isVideoPlayback) {
++                        NetDiag.lastFailure = "${e.javaClass.simpleName} ${e.message?.take(50).orEmpty()} " +
++                            "dns=${NetDiag.resolvedFor(req.url.host)}"
++                    }
++                    throw e
++                }
+                 if (isVideoPlayback && req.method == "GET" && (response.code == 400 || response.code == 403 || response.code == 405)) {
+                     response.close()
+                     response = chain.proceed(buildAttempt(usePost = false))
