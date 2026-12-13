@@ -60,3 +60,8 @@
 - Restored IPv4-first DNS with IPv6 fallback (fixing Proton VPN regression from v1.0.15), added `ANDROID_VR` and anonymous `tv_simply_embed` clients, added HTTP 403 POST->GET fallback in `YouTubePlaybackHttp`, and flushed OkHttp connection pool + cached visitorData + stream cache on retry for cleaner Proton VPN / v2rayNG switching.
 - Added an explicit Show / Collapse button on a YouTube-style Comments preview card (collapsed by default with top comment snippet, expands to full comments, composer, and reply threads).
 - Restyled the app to match official YouTube mobile UI/UX: YouTube Dark (#0F0F0F / #272727) & Light (#FFFFFF / #F2F2F2) palettes with YouTube Red (#FF0000), red play-badge top bar logo, flat bottom nav bar, edge-to-edge 16:9 feed cards, bottom-edge red progress bar in MiniPlayerBar, segmented Like|Dislike pill, high-contrast Subscribe pill, inline `...more` description toggle, and full-width Up Next cards.
+
+## v1.1.2
+- Fixed dual-stack IPv4+IPv6 playback failure on v2rayNG: `GoogleVideoDns` now defaults to `IPV4_ONLY` (matching Proton VPN's IPv4-only behavior while still falling back to IPv6 when no IPv4 address exists) and uses system DNS first instead of overriding it with DoH (which bypassed v2rayNG's TUN DNS / FakeDNS and mixed Cloudflare IPv4 with system IPv6).
+- Added extraction-time address-family rotation in `PlayerController` (`IPV4_ONLY -> IPV6_ONLY -> AUTO`) so both extraction and playback network failures recover automatically.
+- Removed stray `network-family.patch` file and added unit test coverage for `GoogleVideoDns`.

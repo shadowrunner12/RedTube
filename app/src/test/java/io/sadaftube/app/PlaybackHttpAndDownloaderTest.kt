@@ -227,4 +227,37 @@ class PlaybackHttpAndDownloaderTest {
             )
             assertEquals(resolved[0], resolved[1])
         }
+
+    @Test
+    fun `GoogleVideoDns defaults to IPv4-only on dual-stack, falls back to IPv6 when IPv4 absent, and rotates cleanly`() {
+        val v4 = InetAddress.getByName("142.250.190.46")
+        val v6 = InetAddress.getByName("2607:f8b0:4005:80b::200e")
+
+        val dualStackDns = io.sadaftube.app.data.network.GoogleVideoDns(
+            systemDns = object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> = listOf(v6, v4)
+            }
+        )
+        assertEquals(io.sadaftube.app.data.network.FamilyMode.IPV4_ONLY, dualStackDns.mode)
+        assertEquals(listOf(v4), dualStackDns.lookup("rr1---sn-test.googlevideo.com"))
+        assertEquals(listOf(v4), dualStackDns.lookup("youtubei.googleapis.com"))
+
+        // Rotating to IPV6_ONLY returns only IPv6
+        dualStackDns.rotate()
+        assertEquals(io.sadaftube.app.data.network.FamilyMode.IPV6_ONLY, dualStackDns.mode)
+        assertEquals(listOf(v6), dualStackDns.lookup("rr1---sn-test.googlevideo.com"))
+
+        // Rotating to AUTO returns IPv4 first, IPv6 second
+        dualStackDns.rotate()
+        assertEquals(io.sadaftube.app.data.network.FamilyMode.AUTO, dualStackDns.mode)
+        assertEquals(listOf(v4, v6), dualStackDns.lookup("rr1---sn-test.googlevideo.com"))
+
+        // On an IPv6-only network, IPV4_ONLY mode still falls back to IPv6 instead of failing
+        val v6OnlyDns = io.sadaftube.app.data.network.GoogleVideoDns(
+            systemDns = object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> = listOf(v6)
+            }
+        )
+        assertEquals(listOf(v6), v6OnlyDns.lookup("rr1---sn-test.googlevideo.com"))
+    }
 }

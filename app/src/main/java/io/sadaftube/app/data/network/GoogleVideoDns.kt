@@ -31,37 +31,40 @@ object NetDiag {
 }
 
 /**
- * googlevideo links only work from the IP address that asked for them. With a split-routing VPN
- * (v2rayNG with an "Iran direct" rule) the system resolver hands back Iranian cache nodes, which get
- * routed outside the tunnel while the player request goes through it. Resolving those hosts over
- * HTTPS from inside the tunnel returns nodes near the VPN exit, so both requests leave from one place.
+ * Forces a single consistent IP address family (IPv4 by default, falling back to IPv6 only when
+ * no IPv4 address exists) across both InnerTube (/youtubei/v1/player) and googlevideo.com so
+ * dual-stack VPNs like v2rayNG (IPv4 + IPv6 active) never mix families between the player request
+ * and the IP-bound stream request. Uses system DNS first so v2rayNG's TUN DNS / FakeDNS and SNI
+ * routing are preserved, falling back to DoH only if system DNS fails.
  */
 enum class FamilyMode(val label: String) {
-    AUTO("IPv4 first"),
     IPV4_ONLY("IPv4 only"),
-    IPV6_ONLY("IPv6 only")
+    IPV6_ONLY("IPv6 only"),
+    AUTO("IPv4 first")
 }
 
-class GoogleVideoDns : Dns {
+class GoogleVideoDns(
+    private val systemDns: Dns = Dns.SYSTEM
+) : Dns {
     @Volatile
-    var mode: FamilyMode = FamilyMode.AUTO
+    var mode: FamilyMode = FamilyMode.IPV4_ONLY
         private set
 
-    /** Moves to the next address-family mode (auto -> v4 only -> v6 only -> auto) and returns its label. */
+    /** Moves to the next address-family mode (v4 only -> v6 only -> auto -> v4 only) and returns its label. */
     fun rotate(): String {
         mode = when (mode) {
-            FamilyMode.AUTO -> FamilyMode.IPV4_ONLY
             FamilyMode.IPV4_ONLY -> FamilyMode.IPV6_ONLY
             FamilyMode.IPV6_ONLY -> FamilyMode.AUTO
+            FamilyMode.AUTO -> FamilyMode.IPV4_ONLY
         }
         cache.clear()
         return mode.label
     }
 
     private fun List<InetAddress>.byMode(): List<InetAddress> = when (mode) {
-        FamilyMode.AUTO -> sortedBy { if (it is Inet4Address) 0 else 1 }
         FamilyMode.IPV4_ONLY -> filterIsInstance<Inet4Address>().ifEmpty { this }
         FamilyMode.IPV6_ONLY -> filterIsInstance<Inet6Address>().ifEmpty { this }
+        FamilyMode.AUTO -> sortedBy { if (it is Inet4Address) 0 else 1 }
     }
 
     private class Entry(val addresses: List<InetAddress>, val expiresAtMs: Long)
@@ -74,15 +77,19 @@ class GoogleVideoDns : Dns {
 
     override fun lookup(hostname: String): List<InetAddress> {
         val isVideoHost = hostname == "googlevideo.com" || hostname.endsWith(".googlevideo.com")
-        val system = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrElse { emptyList() }
-        if (!isVideoHost) {
-            if (system.isEmpty()) throw java.net.UnknownHostException(hostname)
-            return system.byMode()
+        val system = runCatching { systemDns.lookup(hostname) }.getOrElse { emptyList() }
+        if (system.isNotEmpty()) {
+            val filtered = system.distinct().byMode()
+            if (isVideoHost) {
+                NetDiag.noteResolved(hostname, "${mode.label}/system", filtered)
+            }
+            return filtered
         }
-        val remote = resolveOverHttps(hostname)
-        val all = (remote + system).distinct().byMode()
+        // Only fall back to DoH if the system resolver returned nothing (e.g. blocked DNS).
+        val remote = if (isVideoHost) resolveOverHttps(hostname) else emptyList()
+        val all = remote.distinct().byMode()
         if (all.isEmpty()) throw java.net.UnknownHostException(hostname)
-        NetDiag.noteResolved(hostname, "${mode.label}/${if (remote.isNotEmpty()) "doh" else "system"}", all)
+        NetDiag.noteResolved(hostname, "${mode.label}/doh", all)
         return all
     }
 

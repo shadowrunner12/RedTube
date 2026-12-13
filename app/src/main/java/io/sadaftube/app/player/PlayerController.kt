@@ -333,6 +333,8 @@ class PlayerController(
         commentsJob?.cancel()
         commentToolkit = null
         autoRefreshedVideoId = null
+        familyVideoId = video.id
+        familyAttempts = 0
         sponsorBlockHandler.clear()
         _positionMs.value = 0L
         _uiState.update {
@@ -419,6 +421,17 @@ class PlayerController(
                     ensureRelatedVideosLoaded(details.video, details.relatedVideos)
                 }
             }.onFailure { err ->
+                if (onRotateNetworkFamily != null && familyAttempts < 2) {
+                    familyAttempts++
+                    val label = onRotateNetworkFamily.invoke()
+                    android.widget.Toast.makeText(
+                        appContext,
+                        "Retrying with $label",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                    retryCurrent()
+                    return@onFailure
+                }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
