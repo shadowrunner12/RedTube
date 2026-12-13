@@ -529,6 +529,25 @@ fun SettingsScreen(
                     Switch(checked = settings.autoplayNext, onCheckedChange = onAutoplayNextChange)
                 }
             )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.open_youtube_links_title)) },
+                supportingContent = { Text(stringResource(R.string.open_youtube_links_desc)) },
+                modifier = Modifier.clickable {
+                    val pkgUri = android.net.Uri.parse("package:${context.packageName}")
+                    val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        Intent(android.provider.Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, pkgUri)
+                    } else {
+                        Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
+                    }
+                    runCatching { context.startActivity(intent) }.onFailure {
+                        runCatching {
+                            context.startActivity(
+                                Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
+                            )
+                        }
+                    }
+                }
+            )
             Text(
                 text = stringResource(R.string.text_size_title),
                 style = MaterialTheme.typography.bodyMedium,

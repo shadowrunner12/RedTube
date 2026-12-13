@@ -65,3 +65,7 @@
 - Fixed dual-stack IPv4+IPv6 playback failure on v2rayNG: `GoogleVideoDns` now defaults to `IPV4_ONLY` (matching Proton VPN's IPv4-only behavior while still falling back to IPv6 when no IPv4 address exists) and uses system DNS first instead of overriding it with DoH (which bypassed v2rayNG's TUN DNS / FakeDNS and mixed Cloudflare IPv4 with system IPv6).
 - Added extraction-time address-family rotation in `PlayerController` (`IPV4_ONLY -> IPV6_ONLY -> AUTO`) so both extraction and playback network failures recover automatically.
 - Removed stray `network-family.patch` file and added unit test coverage for `GoogleVideoDns`.
+
+## v1.1.3
+- Fixed `NetworkOnMainThreadException` crash on v2rayNG when retrying playback: `okHttpClient.connectionPool.evictAll()` was called on the Main thread inside `PlayerController.retryCurrent()`, triggering TLS `close_notify` on the UI thread. Moved `evictAll()` onto `Dispatchers.IO` and extended address-family rotation across extraction retries as well.
+- Added `http` scheme alongside `https` for YouTube deep-links in `AndroidManifest.xml` and added an "Open YouTube links by default" shortcut in `SettingsScreen` launching `ACTION_APP_OPEN_BY_DEFAULT_SETTINGS`.

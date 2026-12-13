@@ -188,4 +188,6 @@
     <string name="sign_in_to_comment">Sign in to comment and like</string>
     <string name="like">Like</string>
     <string name="collapse_comments">Collapse</string>
+    <string name="open_youtube_links_title">Open YouTube links by default</string>
+    <string name="open_youtube_links_desc">Tap to choose youtube.com and youtu.be in Android Open by default settings</string>
 </resources>

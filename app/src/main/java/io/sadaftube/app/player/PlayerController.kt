@@ -628,11 +628,14 @@ class PlayerController(
         val current = _uiState.value.currentVideo ?: return
         val resumePos = exoPlayer.currentPosition.coerceAtLeast(_positionMs.value)
         loadJob?.cancel()
-        okHttpClient.connectionPool.evictAll()
         onResetNetworkState?.invoke()
         extractorService.clearCache()
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
         loadJob = scope.launch {
+            // Closing idle TLS sockets can send close_notify over the network; never run on Main thread
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                runCatching { okHttpClient.connectionPool.evictAll() }
+            }
             extractorService.getVideoDetails(current.id, forceRefresh = true)
                 .onSuccess { details ->
                     _uiState.update {
@@ -649,6 +652,17 @@ class PlayerController(
                     }
                 }
                 .onFailure { err ->
+                    if (onRotateNetworkFamily != null && familyAttempts < 2) {
+                        familyAttempts++
+                        val label = onRotateNetworkFamily.invoke()
+                        android.widget.Toast.makeText(
+                            appContext,
+                            "Retrying with $label",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                        retryCurrent()
+                        return@onFailure
+                    }
                     _uiState.update { it.copy(isLoading = false, errorMessage = err.localizedMessage ?: "Retry failed") }
                     launch(Dispatchers.IO) {
                         ensureRelatedVideosLoaded(current, _uiState.value.relatedVideos)

@@ -188,4 +188,6 @@
     <string name="sign_in_to_comment">برای نظر دادن و پسندیدن وارد شوید</string>
     <string name="like">پسندیدن</string>
     <string name="collapse_comments">بستن</string>
+    <string name="open_youtube_links_title">باز کردن پیش‌فرض لینک‌های یوتیوب</string>
+    <string name="open_youtube_links_desc">برای انتخاب youtube.com و youtu.be در تنظیمات پیش‌فرض اندروید ضربه بزنید</string>
 </resources>
