@@ -172,27 +172,8 @@ class PlayerController(
             override fun onPlayerError(error: PlaybackException) {
                 val details = _uiState.value.streamDetails
                 val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
-                // Network-level failures: some VPNs (v2rayNG with IPv4 + IPv6) send the player request and
-                // the stream request out through different routes, so try each address family in turn.
-                if (details != null && onRotateNetworkFamily != null && error.errorCode in 2000..2999) {
-                    if (familyVideoId != details.video.id) {
-                        familyVideoId = details.video.id
-                        familyAttempts = 0
-                    }
-                    if (familyAttempts < 3) {
-                        familyAttempts++
-                        val reason = io.sadaftube.app.data.network.NetDiag.lastFailure ?: error.errorCodeName
-                        val label = onRotateNetworkFamily.invoke()
-                        android.widget.Toast.makeText(
-                            appContext,
-                            "Network: $reason\nTrying $label",
-                            android.widget.Toast.LENGTH_LONG
-                        ).show()
-                        retryCurrent()
-                        return
-                    }
-                }
                 if (details != null) {
+                    // 1. Immediately try already-extracted progressive muxed or HLS streams before full re-extraction
                     _uiState.value.selectedQuality?.let { failedUrls.add(it.url) }
                     val next = details.muxedStreams
                         .sortedByDescending { it.height }
@@ -211,6 +192,26 @@ class PlayerController(
                         exoPlayer.prepare()
                         exoPlayer.playWhenReady = true
                         return
+                    }
+                    // 2. Network-level failures: rotate address family / flush connection pool at most once
+                    if (onRotateNetworkFamily != null && error.errorCode in 2000..2999) {
+                        if (familyVideoId != details.video.id) {
+                            familyVideoId = details.video.id
+                            familyAttempts = 0
+                        }
+                        if (familyAttempts < 1) {
+                            familyAttempts++
+                            autoRefreshedVideoId = details.video.id
+                            val reason = io.sadaftube.app.data.network.NetDiag.lastFailure ?: error.errorCodeName
+                            val label = onRotateNetworkFamily.invoke()
+                            android.widget.Toast.makeText(
+                                appContext,
+                                "Network: $reason\nTrying $label",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                            retryCurrent()
+                            return
+                        }
                     }
                     if (autoRefreshedVideoId != details.video.id) {
                         autoRefreshedVideoId = details.video.id
@@ -237,8 +238,10 @@ class PlayerController(
         })
 
         progressJob = scope.launch {
+            var initialStallTicks = 0
             while (isActive) {
                 if (exoPlayer.isPlaying) {
+                    initialStallTicks = 0
                     val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                     _positionMs.value = pos
                     val dur = exoPlayer.duration.coerceAtLeast(0L)
@@ -254,9 +257,58 @@ class PlayerController(
                             showSkipToast(skipAction.segment.category)
                         }
                     }
+                } else {
+                    val st = _uiState.value
+                    val stuckAtStart = !st.isOfflinePlayback &&
+                        st.streamDetails != null &&
+                        st.errorMessage == null &&
+                        exoPlayer.playWhenReady &&
+                        exoPlayer.playbackState == Player.STATE_BUFFERING &&
+                        exoPlayer.currentPosition <= 0L
+                    if (stuckAtStart) {
+                        initialStallTicks++
+                        if (initialStallTicks >= 16) {
+                            initialStallTicks = 0
+                            handleInitialBufferingStall()
+                        }
+                    } else {
+                        initialStallTicks = 0
+                    }
                 }
                 delay(1000L)
             }
+        }
+    }
+
+    private fun handleInitialBufferingStall() {
+        val details = _uiState.value.streamDetails ?: return
+        _uiState.value.selectedQuality?.let { failedUrls.add(it.url) }
+        val nextMuxed = details.muxedStreams
+            .sortedByDescending { it.height }
+            .firstOrNull { it.url !in failedUrls }
+        if (nextMuxed != null) {
+            failedUrls.add(nextMuxed.url)
+            _uiState.update { it.copy(selectedQuality = nextMuxed, errorMessage = null) }
+            prepareStreamOption(details, nextMuxed, 0L)
+            return
+        }
+        if (!details.hlsUrl.isNullOrBlank() && details.hlsUrl !in failedUrls) {
+            failedUrls.add(details.hlsUrl)
+            _uiState.update { it.copy(errorMessage = null) }
+            val hlsItem = buildMediaItem(Uri.parse(details.hlsUrl), details.video)
+            exoPlayer.setMediaSource(YouTubePlaybackHttp.createHlsMediaSource(hlsItem, hlsDataSourceFactory), 0L)
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = true
+            return
+        }
+        exoPlayer.stop()
+        _uiState.update {
+            it.copy(
+                isLoading = false,
+                isBuffering = false,
+                errorMessage = "Stream connection timed out" +
+                    (io.sadaftube.app.data.network.NetDiag.lastFailure?.let { d -> "\n$d" } ?: "")
+            )
         }
     }
 
@@ -421,7 +473,7 @@ class PlayerController(
                     ensureRelatedVideosLoaded(details.video, details.relatedVideos)
                 }
             }.onFailure { err ->
-                if (onRotateNetworkFamily != null && familyAttempts < 2) {
+                if (onRotateNetworkFamily != null && familyAttempts < 1) {
                     familyAttempts++
                     val label = onRotateNetworkFamily.invoke()
                     android.widget.Toast.makeText(
@@ -652,7 +704,7 @@ class PlayerController(
                     }
                 }
                 .onFailure { err ->
-                    if (onRotateNetworkFamily != null && familyAttempts < 2) {
+                    if (onRotateNetworkFamily != null && familyAttempts < 1) {
                         familyAttempts++
                         val label = onRotateNetworkFamily.invoke()
                         android.widget.Toast.makeText(

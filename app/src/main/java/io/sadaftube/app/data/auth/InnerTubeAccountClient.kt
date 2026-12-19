@@ -660,6 +660,8 @@ class InnerTubeAccountClient(
             val visionOsUa = YoutubeParsingHelper.getVisionOsUserAgent(null)
             val androidVrUa =
                 "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+            val iosUa =
+                "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
             val ps4EmbedUa =
                 "Mozilla/5.0 (PlayStation; PlayStation 4/12.02) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Safari/605.1.15"
             val ps4LeanbackUa =
@@ -669,6 +671,18 @@ class InnerTubeAccountClient(
             val cobaltUa = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
             val safariUa =
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)"
+
+            val fastApiClient = okHttpClient.newBuilder()
+                .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                .callTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+
+            val hlsProbeClient = okHttpClient.newBuilder()
+                .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+                .callTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
 
             val now = System.currentTimeMillis()
             val profiles = buildList {
@@ -700,13 +714,14 @@ class InnerTubeAccountClient(
                 )
                 add(
                     PlayerClientProfile(
-                        label = "tv_simply_embed",
-                        clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-                        clientVersion = "2.0",
-                        clientId = "85",
-                        userAgent = ps4EmbedUa,
-                        extraContextJson = ""","thirdParty":{"embedUrl":"https://www.youtube.com/"}""",
-                        supportsCookies = current != null
+                        label = "ios",
+                        clientName = "IOS",
+                        clientVersion = "20.10.4",
+                        clientId = "5",
+                        userAgent = iosUa,
+                        extraClientJson = ""","deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.3.2.22D82"""",
+                        supportsCookies = false,
+                        useGapis = true
                     )
                 )
                 add(
@@ -718,6 +733,17 @@ class InnerTubeAccountClient(
                         userAgent = tizenUa,
                         extraClientJson = ""","deviceMake":"Samsung","deviceModel":"SmartTV","osName":"Tizen","osVersion":"2.4.0","userAgent":"$tizenUa"""",
                         supportsCookies = false
+                    )
+                )
+                add(
+                    PlayerClientProfile(
+                        label = "tv_simply_embed",
+                        clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+                        clientVersion = "2.0",
+                        clientId = "85",
+                        userAgent = ps4EmbedUa,
+                        extraContextJson = ""","thirdParty":{"embedUrl":"https://www.youtube.com/"}""",
+                        supportsCookies = current != null
                     )
                 )
                 if (current != null) {
@@ -763,14 +789,14 @@ class InnerTubeAccountClient(
             var sigTimestampLoaded = false
             var lastError = "Could not extract playable streams"
             var resolved: VideoStreamDetails? = null
-            var firstUnverified: VideoStreamDetails? = null
 
             for (profile in profiles) {
-                if (profile.label != "visionos" && !sigTimestampLoaded) {
+                // Mobile/VR gapis clients return direct unthrottled URLs without web signatureTimestamp
+                if (!profile.useGapis && !sigTimestampLoaded) {
                     sigTimestamp = cipherSolver?.getSignatureTimestamp()
                     sigTimestampLoaded = true
                 }
-                val stsBlock = if (profile.label != "visionos" && sigTimestamp != null && sigTimestamp > 0) {
+                val stsBlock = if (!profile.useGapis && sigTimestamp != null && sigTimestamp > 0) {
                     """"playbackContext":{"contentPlaybackContext":{"signatureTimestamp":$sigTimestamp}},"""
                 } else {
                     ""
@@ -823,7 +849,7 @@ class InnerTubeAccountClient(
                 }
 
                 val rawBody = runCatching {
-                    okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                    fastApiClient.newCall(reqBuilder.build()).execute().use { resp ->
                         if (!resp.isSuccessful) {
                             lastError = "InnerTube ${profile.label} HTTP ${resp.code}"
                             return@use null
@@ -853,23 +879,27 @@ class InnerTubeAccountClient(
                 } else null
 
                 if (parsed != null) {
-                    // Register user-agent for all extracted URLs
                     (parsed.muxedStreams + parsed.videoOnlyStreams + parsed.audioStreams).forEach { opt ->
                         io.sadaftube.app.player.YouTubePlaybackHttp.registerStreamUserAgent(opt.url, profile.userAgent)
                     }
 
-                    // If HLS manifest is available and preferred (e.g. web_safari), probe HLS first since HLS doesn't require GVS PO Token
-                    val hlsOk = !parsed.hlsUrl.isNullOrBlank() && runCatching {
-                        val hr = Request.Builder()
-                            .url(parsed.hlsUrl)
-                            .header("User-Agent", profile.userAgent)
-                            .header("Origin", ORIGIN)
-                            .header("Referer", "$ORIGIN/")
-                            .build()
-                        okHttpClient.newCall(hr).execute().use { it.isSuccessful }
-                    }.getOrDefault(false)
+                    fun probeHls(): Boolean {
+                        val hls = parsed.hlsUrl?.takeIf { it.isNotBlank() } ?: return false
+                        return runCatching {
+                            val hb = Request.Builder()
+                                .url(hls)
+                                .header("User-Agent", profile.userAgent)
+                            if (!profile.useGapis) {
+                                hb.header("Origin", ORIGIN)
+                                hb.header("Referer", "$ORIGIN/")
+                            }
+                            hlsProbeClient.newCall(hb.build()).execute().use { resp ->
+                                resp.isSuccessful && (resp.body?.source()?.request(1) == true)
+                            }
+                        }.getOrDefault(false)
+                    }
 
-                    if (profile.preferHls && hlsOk) {
+                    if (profile.preferHls && probeHls()) {
                         resolved = parsed.copy(
                             muxedStreams = emptyList(),
                             videoOnlyStreams = emptyList(),
@@ -878,38 +908,69 @@ class InnerTubeAccountClient(
                         break
                     }
 
-                    val probeUrl = (parsed.muxedStreams.firstOrNull()
-                        ?: parsed.audioStreams.firstOrNull()
-                        ?: parsed.videoOnlyStreams.firstOrNull())?.url
+                    fun probeDirect(url: String?): Boolean {
+                        if (url.isNullOrBlank()) return false
+                        return runCatching {
+                            val code = io.sadaftube.app.player.YouTubePlaybackHttp.probeStream(
+                                okHttpClient,
+                                url,
+                                profile.userAgent
+                            )
+                            if (code !in 200..299) {
+                                lastError = "InnerTube ${profile.label} stream HTTP $code"
+                            }
+                            code in 200..299
+                        }.onFailure {
+                            lastError = "InnerTube ${profile.label} stream: ${it.javaClass.simpleName}"
+                        }.getOrDefault(false)
+                    }
 
-                    val directOk = probeUrl != null && runCatching {
-                        val code = io.sadaftube.app.player.YouTubePlaybackHttp.probeStream(
-                            okHttpClient,
-                            probeUrl,
-                            profile.userAgent
-                        )
-                        if (code !in 200..299) {
-                            lastError = "InnerTube ${profile.label} stream HTTP $code"
-                        }
-                        code in 200..299
-                    }.getOrDefault(false)
+                    // 1. Verify the exact adaptive video + audio pair that ExoPlayer MergingMediaSource will play
+                    val candidateVideoOnly = parsed.videoOnlyStreams
+                        .sortedByDescending { it.height }
+                        .firstOrNull { it.height <= 720 }
+                        ?: parsed.videoOnlyStreams.firstOrNull()
+                    val candidateAudio = parsed.bestAudioStream(preferOriginal = true)
 
-                    if (directOk) {
+                    val adaptiveOk = if (candidateVideoOnly != null && candidateAudio != null) {
+                        val vDeferred = async { probeDirect(candidateVideoOnly.url) }
+                        val aDeferred = async { probeDirect(candidateAudio.url) }
+                        vDeferred.await() && aDeferred.await()
+                    } else {
+                        false
+                    }
+
+                    if (adaptiveOk) {
                         resolved = parsed
                         break
-                    } else if (hlsOk) {
+                    }
+
+                    // 2. If adaptive DASH failed, probe muxed progressive MP4 (e.g. ANDROID_VR itag 18) and strip broken DASH
+                    val bestMuxed = parsed.muxedStreams.maxByOrNull { it.height }
+                    if (bestMuxed != null && probeDirect(bestMuxed.url)) {
+                        resolved = parsed.copy(videoOnlyStreams = emptyList())
+                        break
+                    }
+
+                    // 3. Audio-only fallback if response only carried audio streams
+                    if (parsed.videoOnlyStreams.isEmpty() && parsed.muxedStreams.isEmpty() &&
+                        candidateAudio != null && probeDirect(candidateAudio.url)
+                    ) {
+                        resolved = parsed
+                        break
+                    }
+
+                    // 4. HLS fallback (e.g. VISIONOS / IOS / web_safari m3u8) when direct googlevideo chunks fail
+                    if (probeHls()) {
                         resolved = parsed.copy(
                             muxedStreams = emptyList(),
                             videoOnlyStreams = emptyList(),
                             audioStreams = emptyList()
                         )
                         break
-                    } else if (firstUnverified == null) {
-                        firstUnverified = parsed
                     }
                 }
             }
-            if (resolved == null) resolved = firstUnverified
 
             if (resolved == null) {
                 nextDeferred.cancel()

@@ -58,6 +58,18 @@ To sign a release build, either copy `signing.properties.example` to `signing.pr
 - `REDTUBE_KEY_ALIAS`
 - `REDTUBE_KEY_PASSWORD`
 
+### Version Manager & GitHub Actions Build
+App versioning is managed centrally in `version.properties` (`VERSION_NAME` & `VERSION_CODE`) via `scripts/version_manager.py`:
+```bash
+python3 scripts/version_manager.py show          # Display current version
+python3 scripts/version_manager.py bump patch    # Bump patch (1.1.4 -> 1.1.5) & versionCode +1
+python3 scripts/version_manager.py bump minor    # Bump minor (1.1.4 -> 1.2.0) & versionCode +1
+python3 scripts/version_manager.py set 1.3.0     # Set an explicit version
+```
+To build a new APK/Release directly on GitHub after editing files manually:
+1. **From GitHub Actions ("Build & Release Version")**: click **Run workflow** and choose `patch`, `minor`, `major`, `custom`, or `current`.
+2. **Or edit `version.properties` directly on `main`**: changing `VERSION_NAME` to a new version automatically builds and publishes a new GitHub Release (`v<VERSION_NAME>`).
+
 ## Pinned Dependencies & Licenses
 
 | Library | Version | License |

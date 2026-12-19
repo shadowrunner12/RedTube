@@ -51,6 +51,18 @@
 ```
 برای امضای نسخه انتشار، فایل `signing.properties.example` را با نام `signing.properties` کپی کرده و اطلاعات keystore خود را وارد کنید (یا متغیرهای محیطی `REDTUBE_*` را تنظیم کنید).
 
+### مدیریت نسخه و ساخت خودکار در گیت‌هاب (Version Manager & GitHub Actions)
+نسخه برنامه به‌صورت متمرکز در فایل `version.properties` نگهداری می‌شود و ابزار `scripts/version_manager.py` مدیریت آن را انجام می‌دهد:
+```bash
+python3 scripts/version_manager.py show          # نمایش نسخه فعلی
+python3 scripts/version_manager.py bump patch    # افزایش نسخه جزئی (مثلاً 1.1.4 به 1.1.5)
+python3 scripts/version_manager.py bump minor    # افزایش نسخه فرعی (مثلاً 1.1.4 به 1.2.0)
+python3 scripts/version_manager.py set 1.3.0     # تنظیم دستی یک نسخه مشخص
+```
+اگر فایلی را به‌صورت دستی در گیت‌هاب ویرایش کردید، به دو روش می‌توانید نسخه جدید APK بسازید و منتشر کنید:
+1. از تب **Actions** در گیت‌هاب، ورک‌فلوی **Build & Release Version** را انتخاب کرده، روی **Run workflow** بزنید و نوع افزایش نسخه (`patch`، `minor`، `major` یا `custom`) را انتخاب کنید.
+2. یا مستقیماً مقدار `VERSION_NAME` را داخل فایل `version.properties` روی شاخه `main` به نسخه جدید تغییر دهید تا به‌طور خودکار بیلد و در بخش **Releases** منتشر شود.
+
 ## نکته حقوقی و مجوز
 
 ردتیوب یک پروژه مستقل و متن‌باز تحت مجوز **GNU GPL v3.0** است و هیچ وابستگی یا تاییدیه‌ای از طرف Google LLC یا YouTube ندارد.

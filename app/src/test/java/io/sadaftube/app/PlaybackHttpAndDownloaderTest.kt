@@ -260,4 +260,93 @@ class PlaybackHttpAndDownloaderTest {
         )
         assertEquals(listOf(v6), v6OnlyDns.lookup("rr1---sn-test.googlevideo.com"))
     }
+
+    @Test
+    fun `GoogleVideoDns preserves v2rayNG FakeDNS, strips Iran 10_10_34_x poisoning, and prefers tunnel DoH over ISP GGC for googlevideo`() {
+        val fakeDnsV4 = InetAddress.getByName("198.18.0.42")
+        val poisonedIranIp = InetAddress.getByName("10.10.34.35")
+        val iranianGgcIp = InetAddress.getByName("217.218.127.10")
+        val foreignTunnelEdgeIp = InetAddress.getByName("173.194.184.199")
+
+        // 1. When v2rayNG FakeDNS (198.18.0.0/15) is active, return FakeDNS untouched without overriding via DoH
+        var dohCalledOnFakeDns = false
+        val fakeDnsResolver = io.sadaftube.app.data.network.GoogleVideoDns(
+            systemDns = object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> = listOf(fakeDnsV4)
+            },
+            dohFetcher = { _, _ ->
+                dohCalledOnFakeDns = true
+                listOf(foreignTunnelEdgeIp)
+            }
+        )
+        assertEquals(listOf(fakeDnsV4), fakeDnsResolver.lookup("rr2---sn-4g5ednsz.googlevideo.com"))
+        assertEquals(false, dohCalledOnFakeDns)
+
+        // 2. When system DNS returns Iranian GGC IP for googlevideo.com, prefer tunnel DoH IP so Bypass-Iran never leaks
+        val splitTunnelDns = io.sadaftube.app.data.network.GoogleVideoDns(
+            systemDns = object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> = listOf(iranianGgcIp)
+            },
+            dohFetcher = { _, ipv6 -> if (ipv6) emptyList() else listOf(foreignTunnelEdgeIp) }
+        )
+        assertEquals(listOf(foreignTunnelEdgeIp), splitTunnelDns.lookup("rr2---sn-4g5ednsz.googlevideo.com"))
+
+        // 3. When system DNS returns poisoned 10.10.34.35 for youtube.com, reject it and recover via DoH
+        val poisonedDns = io.sadaftube.app.data.network.GoogleVideoDns(
+            systemDns = object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> = listOf(poisonedIranIp)
+            },
+            dohFetcher = { _, ipv6 -> if (ipv6) emptyList() else listOf(foreignTunnelEdgeIp) }
+        )
+        assertEquals(listOf(foreignTunnelEdgeIp), poisonedDns.lookup("www.youtube.com"))
+    }
+
+    @Test
+    fun `YouTubePlaybackHttp probeStream rejects UMP or empty responses and accepts readable media bytes`() {
+        val server = MockWebServer()
+        // 1st probe: 200 OK but application/vnd.yt-ump -> must be rejected (415)
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "application/vnd.yt-ump")
+                .setBody("UMP")
+        )
+        // 2nd probe: 200 OK with empty 0-byte body -> must be rejected (502)
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "video/mp4")
+                .setBody("")
+        )
+        // 3rd probe: 200 OK with real video/mp4 bytes -> must succeed (2xx)
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "video/mp4")
+                .setBody("ftyp")
+        )
+        server.start()
+        try {
+            val baseClient = OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    val orig = chain.request()
+                    val redirected = orig.url.newBuilder()
+                        .scheme("http")
+                        .host(server.hostName)
+                        .port(server.port)
+                        .build()
+                    chain.proceed(orig.newBuilder().url(redirected).build())
+                }
+                .build()
+
+            val testUrl = "https://rr1---sn-test.googlevideo.com/videoplayback?itag=136&c=VISIONOS"
+            assertEquals(415, YouTubePlaybackHttp.probeStream(baseClient, testUrl, "TestUA"))
+            assertEquals(502, YouTubePlaybackHttp.probeStream(baseClient, testUrl, "TestUA"))
+            val okCode = YouTubePlaybackHttp.probeStream(baseClient, testUrl, "TestUA")
+            assertTrue("Expected 2xx for valid media bytes, got $okCode", okCode in 200..299)
+        } finally {
+            server.shutdown()
+        }
+    }
 }
+

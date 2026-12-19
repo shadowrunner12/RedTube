@@ -69,3 +69,10 @@
 ## v1.1.3
 - Fixed `NetworkOnMainThreadException` crash on v2rayNG when retrying playback: `okHttpClient.connectionPool.evictAll()` was called on the Main thread inside `PlayerController.retryCurrent()`, triggering TLS `close_notify` on the UI thread. Moved `evictAll()` onto `Dispatchers.IO` and extended address-family rotation across extraction retries as well.
 - Added `http` scheme alongside `https` for YouTube deep-links in `AndroidManifest.xml` and added an "Open YouTube links by default" shortcut in `SettingsScreen` launching `ACTION_APP_OPEN_BY_DEFAULT_SETTINGS`.
+
+## v1.1.4
+- Fixed `v2rayNG` playback stall where only video duration appeared without playback:
+  - `GoogleVideoDns`: preserves v2rayNG FakeDNS (`198.18.0.0/15`, `fc00::/18`), filters out DNS-poisoned/private IPs (such as `10.10.34.x` inside `10.0.0.0/8`), and resolves `*.googlevideo.com` via domain-based DoH (`dns.google`, `cloudflare-dns.com`) through the tunnel first so split-routing (`Bypass Mainland/Iran`) never sends video streams to domestic GGC IPs outside the V2Ray tunnel.
+  - `YouTubeCipherSolver` & `InnerTubeAccountClient`: skip downloading/compiling the 3 MB `base.js` cipher script for direct mobile/VR clients (`VISIONOS`, `ANDROID_VR`, `IOS`), added `IOS` gapis fallback, probe both adaptive video and audio streams in parallel (validating media `Content-Type` and readable payload bytes with a 5s timeout), fall back cleanly to progressive muxed MP4 or HLS, and removed the `firstUnverified` fallback that returned failed stream URLs as `Result.success`.
+  - `PlayerController`: tries muxed and HLS fallbacks immediately before re-extracting and includes a 16-second initial-buffering watchdog so silent DPI TLS blackholes never freeze the player on `00:00 / duration`.
+- Added centralized version management (`version.properties` + `scripts/version_manager.py`) and `.github/workflows/build-release.yml` for 1-click manual version bumping/releasing and automatic release builds when `version.properties` is edited.

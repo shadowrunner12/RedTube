@@ -77,6 +77,8 @@ object YouTubePlaybackHttp {
         rnParameterEnabled: Boolean
     ): OkHttpClient {
         return base.newBuilder()
+            .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val req = chain.request()
                 val host = req.url.host.lowercase()
@@ -134,14 +136,15 @@ object YouTubePlaybackHttp {
                         b.header("Sec-Fetch-Mode", "cors")
                         b.header("Sec-Fetch-Site", "cross-site")
                     }
-                    if (usePost && isVideoPlayback && req.method == "GET") {
+                    if (usePost && rangeParameterEnabled && isVideoPlayback && req.method == "GET") {
                         b.method("POST", POST_BODY.toRequestBody(null))
                     }
                     return b.build()
                 }
 
+                val tryPostFirst = rangeParameterEnabled && isVideoPlayback && req.method == "GET"
                 var response = try {
-                    chain.proceed(buildAttempt(usePost = true))
+                    chain.proceed(buildAttempt(usePost = tryPostFirst))
                 } catch (e: java.io.IOException) {
                     if (isVideoPlayback) {
                         NetDiag.lastFailure = "${e.javaClass.simpleName} ${e.message?.take(50).orEmpty()} " +
@@ -149,7 +152,7 @@ object YouTubePlaybackHttp {
                     }
                     throw e
                 }
-                if (isVideoPlayback && req.method == "GET" && (response.code == 400 || response.code == 403 || response.code == 405)) {
+                if (tryPostFirst && (response.code == 400 || response.code == 403 || response.code == 405)) {
                     response.close()
                     response = chain.proceed(buildAttempt(usePost = false))
                 }
@@ -173,16 +176,30 @@ object YouTubePlaybackHttp {
     }
 
     /**
-     * Probes a candidate stream URL using the exact YouTube `/videoplayback` POST + `&rn` + `&range=0-1` convention.
+     * Probes a candidate stream URL with a short timeout, verifying HTTP 2xx, non-UMP/non-HTML
+     * `Content-Type`, and at least 1 readable media payload byte over the tunnel.
      */
     fun probeStream(base: OkHttpClient, url: String, userAgent: String): Int {
         registerStreamUserAgent(url, userAgent)
         val probeClient = buildClient(base, rangeParameterEnabled = true, rnParameterEnabled = true)
+            .newBuilder()
+            .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
         val req = Request.Builder()
             .url(url)
             .header("Range", "bytes=0-1")
             .build()
-        return probeClient.newCall(req).execute().use { it.code }
+        return probeClient.newCall(req).execute().use { resp ->
+            if (resp.code !in 200..299) return@use resp.code
+            val ct = resp.header("Content-Type")?.lowercase().orEmpty()
+            if (ct.contains("vnd.yt-ump") || ct.startsWith("text/html") || ct.startsWith("text/plain")) {
+                return@use 415
+            }
+            val hasBytes = runCatching { resp.body?.source()?.request(1) == true }.getOrDefault(false)
+            if (!hasBytes) 502 else resp.code
+        }
     }
 
     @OptIn(UnstableApi::class)

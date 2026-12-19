@@ -74,6 +74,17 @@ class YouTubeCipherSolver(
             it["url"]?.jsonPrimitive?.contentOrNull.isNullOrBlank() &&
                 !(it["signatureCipher"] ?: it["cipher"])?.jsonPrimitive?.contentOrNull.isNullOrBlank()
         }
+        val hasNParam = formats.any {
+            val directUrl = it["url"]?.jsonPrimitive?.contentOrNull
+            !directUrl.isNullOrBlank() && N_PARAM_REGEX.containsMatchIn(directUrl)
+        }
+        // Fast path for mobile/VR clients (VISIONOS, ANDROID_VR, IOS): URLs are already direct and unthrottled,
+        // so return immediately without blocking on a 3 MB base.js download over slow VPN tunnels.
+        if (!hasCipher && !hasNParam) {
+            return@withContext formats.map { obj ->
+                obj["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            }
+        }
         var state = ensureProgram(forceRefresh = false)
         var resolved = resolveFormatUrlsWithProgram(formats, state?.program)
         if (hasCipher && resolved.all { it == null }) {
