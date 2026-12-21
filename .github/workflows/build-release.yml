@@ -126,11 +126,11 @@ jobs:
           rm -f release-keystore.jks
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
           if [ -n "$APKSIGNER" ]; then
-            DEBUG_SHA=$("$APKSIGNER" verify --print-certs "dist/RedTube-${TAG}-debug.apk" | awk -F': ' '/SHA-256 digest:/ {print $2; exit}')
+            DEBUG_SHA=$("$APKSIGNER" verify --print-certs "dist/RedTube-${TAG}-debug.apk" | awk '/SHA-256 digest:/ {print $NF; exit}')
             echo "debug_sha256=$DEBUG_SHA" >> "$GITHUB_OUTPUT"
             echo "Debug APK SHA-256: $DEBUG_SHA"
             if [ -f "dist/RedTube-${TAG}.apk" ]; then
-              RELEASE_SHA=$("$APKSIGNER" verify --print-certs "dist/RedTube-${TAG}.apk" | awk -F': ' '/SHA-256 digest:/ {print $2; exit}')
+              RELEASE_SHA=$("$APKSIGNER" verify --print-certs "dist/RedTube-${TAG}.apk" | awk '/SHA-256 digest:/ {print $NF; exit}')
               echo "release_sha256=$RELEASE_SHA" >> "$GITHUB_OUTPUT"
               echo "Release APK SHA-256: $RELEASE_SHA"
             fi
