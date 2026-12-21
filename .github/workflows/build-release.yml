@@ -107,7 +107,7 @@ jobs:
           REDTUBE_KEY_PASSWORD: ${{ secrets.REDTUBE_KEY_PASSWORD }}
         run: ./gradlew testDebugUnitTest assembleDebug assembleRelease --no-daemon
 
-      - name: Stage versioned APK artifacts
+      - name: Stage versioned APK artifacts & verify signature
         id: apks
         run: |
           mkdir -p dist
@@ -119,6 +119,17 @@ jobs:
             cp app/build/outputs/apk/release/app-release-unsigned.apk "dist/RedTube-${TAG}-release-unsigned.apk"
           fi
           rm -f release-keystore.jks
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$APKSIGNER" ]; then
+            DEBUG_SHA=$("$APKSIGNER" verify --print-certs "dist/RedTube-${TAG}-debug.apk" | awk -F': ' '/SHA-256 digest:/ {print $2; exit}')
+            echo "debug_sha256=$DEBUG_SHA" >> "$GITHUB_OUTPUT"
+            echo "Debug APK SHA-256: $DEBUG_SHA"
+            if [ -f "dist/RedTube-${TAG}.apk" ]; then
+              RELEASE_SHA=$("$APKSIGNER" verify --print-certs "dist/RedTube-${TAG}.apk" | awk -F': ' '/SHA-256 digest:/ {print $2; exit}')
+              echo "release_sha256=$RELEASE_SHA" >> "$GITHUB_OUTPUT"
+              echo "Release APK SHA-256: $RELEASE_SHA"
+            fi
+          fi
           ls -lh dist/
 
       - name: Upload APK build artifacts
@@ -151,4 +162,6 @@ jobs:
 
             **Version:** `${{ steps.ver.outputs.version_name }}` (`versionCode ${{ steps.ver.outputs.version_code }}`)
             - Install `RedTube-${{ steps.ver.outputs.tag }}.apk` (if signed) or `RedTube-${{ steps.ver.outputs.tag }}-debug.apk` directly on Android.
+            - **Persistent debug signing SHA-256:** `${{ steps.apks.outputs.debug_sha256 }}` (all future `-debug.apk` releases update in-place without uninstalling).
+            - **Note for users on `v1.2.0` or older:** Previous GitHub Actions builds used random runner keys, so one final uninstall/reinstall is needed once to move onto the persistent signing key.
           files: dist/*.apk

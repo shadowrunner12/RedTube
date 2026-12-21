@@ -88,3 +88,11 @@
 - **Authentic YouTube UI & Shimmer Skeletons**:
   - Defaulted `dynamicColor = false` so authentic YouTube Dark (`#0F0F0F`) / Light (`#FFFFFF`) / Red (`#FF0000`) applies on Android 12+, added `SkeletonLoading.kt` (`youtubeShimmer`) across Home, Search, Subscriptions, Channel, Playlist, Shorts, and Player, added Home category chips, rounded-pill Search bar with persisted history & filter chips, 3-dot `⋮` video action sheets, filled/outlined bottom navigation icons with user avatar, and redesigned the **"You"** hub tab (`LibraryScreen`).
 
+## v1.2.1
+- **Fixed `"App not installed as package conflicts with an existing package"` on updates**:
+  - Root cause: GitHub Actions runners are ephemeral VMs that generated a brand-new random `~/.android/debug.keystore` on every build (`v1.1.4` and `v1.2.0` had different SHA-256 certificates), while `release` builds were unsigned without Secrets. Android rejects in-place APK upgrades when signing certificates differ.
+  - Added a persistent shared public debug-only keystore (`app/debug.keystore`, alias `androiddebugkey`, password `android`, SHA-256 `98:7E:8C:10:FE:DB:F4:55:39:A4:D8:9B:25:D2:B9:6E:76:6E:D3:4F:70:37:83:BC:58:77:DA:03:29:A1:25:0C`) wired to `signingConfigs.debug` in `app/build.gradle.kts` so every CI and local `-debug.apk` shares one permanent signature and updates in-place cleanly without deleting the app. (Real production release signing still uses optional `REDTUBE_KEYSTORE_*` GitHub Secrets.)
+  - Updated `UpdateChecker.selectApkDownloadUrl()` to match the running build type (`BuildConfig.DEBUG`) so debug builds only download `-debug.apk` and release builds only download signed release APKs.
+  - Aligned `auto-release.yml` with `build-release.yml` to decode optional `REDTUBE_KEYSTORE_BASE64` secrets and log/publish the APK SHA-256 certificate fingerprint on every release.
+
+

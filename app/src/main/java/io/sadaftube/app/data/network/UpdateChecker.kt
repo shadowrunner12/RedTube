@@ -46,12 +46,7 @@ class UpdateChecker(
             val latestAppClean = latestAppTag?.removePrefix("v")
             val releaseHtmlUrl = appRelease?.get("html_url")?.jsonPrimitive?.contentOrNull
             val assets = appRelease?.get("assets") as? JsonArray
-            val apkUrl = assets?.mapNotNull { it as? JsonObject }
-                ?.firstOrNull { obj ->
-                    val name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                    name.endsWith("-debug.apk") || (name.endsWith(".apk") && !name.contains("unsigned"))
-                }
-                ?.get("browser_download_url")?.jsonPrimitive?.contentOrNull
+            val apkUrl = selectApkDownloadUrl(assets, isDebugBuild = BuildConfig.DEBUG)
 
             val extractorRelease = fetchReleaseJson(EXTRACTOR_LATEST_RELEASE_API)
             val latestExtractorTag = extractorRelease?.get("tag_name")?.jsonPrimitive?.contentOrNull
@@ -85,6 +80,22 @@ class UpdateChecker(
                 Json.parseToJsonElement(resp.body?.string().orEmpty()) as? JsonObject
             }
         }.getOrNull()
+    }
+
+    internal fun selectApkDownloadUrl(assets: JsonArray?, isDebugBuild: Boolean): String? {
+        val entries = assets?.mapNotNull { it as? JsonObject } ?: return null
+        val match = if (isDebugBuild) {
+            entries.firstOrNull { obj ->
+                val name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                name.endsWith("-debug.apk")
+            }
+        } else {
+            entries.firstOrNull { obj ->
+                val name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                name.endsWith(".apk") && !name.endsWith("-debug.apk") && !name.contains("unsigned")
+            }
+        }
+        return match?.get("browser_download_url")?.jsonPrimitive?.contentOrNull
     }
 
     internal fun isNewerVersion(candidate: String, current: String): Boolean {
