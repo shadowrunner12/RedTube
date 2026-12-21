@@ -21,6 +21,7 @@ import io.sadaftube.app.player.PlayerController
 import io.sadaftube.app.data.network.GoogleVideoDns
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -85,6 +86,9 @@ class AppContainer(application: Application) {
             isIncognitoProvider = { isIncognitoActive },
             signedInStreamFallback = { videoId ->
                 accountClient.getSignedInVideoDetails(videoId, allowCookies = !isIncognitoActive)
+            },
+            liveSearchFallback = { query ->
+                accountClient.searchLiveStreams(query)
             }
         )
     }
@@ -116,6 +120,9 @@ class AppContainer(application: Application) {
             watchNextFallback = { videoId ->
                 accountClient.getWatchNext(videoId, allowCookies = !isIncognitoActive).relatedVideos
             },
+            watchNextMetaFallback = { videoId ->
+                accountClient.getWatchNext(videoId, allowCookies = !isIncognitoActive)
+            },
             commentClient = commentClient,
             isSignedIn = { sessionStore.session.value != null && !isIncognitoActive },
             onResetNetworkState = {
@@ -132,9 +139,17 @@ class SadafTubeApp : Application(), SingletonImageLoader.Factory {
     lateinit var container: AppContainer
         private set
 
+    private val appScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+    )
+
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        // Pre-warm InnerTube visitor tokens & TLS connections in background for instant 1st-video playback
+        appScope.launch {
+            kotlin.runCatching { container.accountClient.prewarm() }
+        }
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {

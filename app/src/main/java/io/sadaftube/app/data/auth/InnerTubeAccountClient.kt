@@ -239,7 +239,10 @@ class InnerTubeAccountClient(
             val channelName = vd?.get("author")?.jsonPrimitive?.contentOrNull.orEmpty()
             val channelId = vd?.get("channelId")?.jsonPrimitive?.contentOrNull.orEmpty()
             val viewCount = vd?.get("viewCount")?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: -1L
-            val isLive = vd?.get("isLiveContent")?.jsonPrimitive?.contentOrNull == "true"
+            val hasStaticDashRanges = videoOnly.any { !it.dashManifest.isNullOrBlank() } ||
+                audios.any { !it.dashManifest.isNullOrBlank() }
+            val isLive = vd?.get("isLive")?.jsonPrimitive?.contentOrNull == "true" ||
+                (vd?.get("isLiveContent")?.jsonPrimitive?.contentOrNull == "true" && !hasStaticDashRanges && hlsUrl != null)
             val description = vd?.get("shortDescription")?.jsonPrimitive?.contentOrNull.orEmpty()
             val thumb = vd?.get("thumbnail")?.jsonObject?.get("thumbnails")?.jsonArray
                 ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
@@ -252,7 +255,7 @@ class InnerTubeAccountClient(
                 channelId = channelId,
                 channelUrl = if (channelId.isNotBlank()) "https://www.youtube.com/channel/$channelId" else "",
                 thumbnailUrl = thumb,
-                durationSeconds = lengthSec,
+                durationSeconds = if (isLive) -1L else lengthSec,
                 viewCount = viewCount,
                 isLive = isLive
             )
@@ -468,21 +471,34 @@ class InnerTubeAccountClient(
                 ?: obj["longBylineText"]?.jsonObject?.get("runs")?.jsonArray?.firstOrNull()
                     ?.jsonObject?.get("navigationEndpoint")?.jsonObject?.get("browseEndpoint")
                     ?.jsonObject?.get("browseId")?.jsonPrimitive?.contentOrNull.orEmpty()
+            val avatarUrl = obj["channelThumbnailSupportedRenderers"]?.jsonObject
+                ?.get("channelThumbnailWithLinkRenderer")?.jsonObject
+                ?.get("thumbnail")?.jsonObject
+                ?.get("thumbnails")?.jsonArray
+                ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
             val thumbs = obj["thumbnail"]?.jsonObject?.get("thumbnails")?.jsonArray
             val thumbUrl = thumbs?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
                 ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
             val published = readText(obj["publishedTimeText"]).orEmpty()
             val lengthText = readText(obj["lengthText"]).orEmpty()
+            val viewRaw = readText(obj["viewCountText"]) ?: readText(obj["shortViewCountText"])
+            val badgesRaw = obj["badges"]?.toString().orEmpty()
+            val overlaysRaw = obj["thumbnailOverlays"]?.toString().orEmpty()
+            val isLive = badgesRaw.contains("BADGE_STYLE_TYPE_LIVE_NOW") ||
+                overlaysRaw.contains("\"style\":\"LIVE\"") ||
+                (lengthText.isBlank() && viewRaw?.contains("watching", ignoreCase = true) == true)
             return VideoItem(
                 id = id,
                 title = title,
                 channelName = channelName,
                 channelId = channelId,
                 channelUrl = if (channelId.isNotBlank()) "https://www.youtube.com/channel/$channelId" else "",
+                channelAvatarUrl = avatarUrl,
                 thumbnailUrl = thumbUrl,
-                durationSeconds = parseDurationSeconds(lengthText),
+                durationSeconds = if (isLive) -1L else parseDurationSeconds(lengthText),
                 uploadDate = published,
-                viewCount = parseViewCount(readText(obj["viewCountText"]) ?: readText(obj["shortViewCountText"]))
+                viewCount = parseViewCount(viewRaw),
+                isLive = isLive
             )
         }
 
@@ -554,7 +570,9 @@ class InnerTubeAccountClient(
 
     @Volatile
     private var visionOsCooldownUntilMs: Long = 0L
-    private var cachedVisitorData: String? = null
+
+    // Per-client visitorData cache: never cross-contaminate VISIONOS visitor tokens into IOS or ANDROID_VR
+    private val visitorDataByClient = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     private fun randomNonce(length: Int): String {
         val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
@@ -562,9 +580,8 @@ class InnerTubeAccountClient(
         return buildString(length) { repeat(length) { append(alphabet[rnd.nextInt(alphabet.length)]) } }
     }
 
-    // YouTube only returns usable VISIONOS players when a real visitorData is sent in the context
-    private fun visionOsVisitorData(profile: PlayerClientProfile): String? {
-        cachedVisitorData?.let { return it }
+    private fun clientVisitorData(profile: PlayerClientProfile): String? {
+        visitorDataByClient[profile.clientName]?.let { return it }
         val body = """
             {"context":{"client":{"clientName":"${profile.clientName}","clientVersion":"${profile.clientVersion}"${profile.extraClientJson},"hl":"en","gl":"US","utcOffsetMinutes":0}}}
         """.trimIndent()
@@ -574,15 +591,62 @@ class InnerTubeAccountClient(
             .header("User-Agent", profile.userAgent)
             .header("X-Goog-Api-Format-Version", "2")
             .build()
+        val fastClient = okHttpClient.newBuilder()
+            .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
         val value = runCatching {
-            okHttpClient.newCall(req).execute().use { resp ->
+            fastClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val root = Json.parseToJsonElement(resp.body?.string().orEmpty()) as? JsonObject
                 ((root?.get("responseContext") as? JsonObject)?.get("visitorData"))?.jsonPrimitive?.contentOrNull
             }
         }.getOrNull()
-        if (!value.isNullOrBlank()) cachedVisitorData = value
+        if (!value.isNullOrBlank()) visitorDataByClient[profile.clientName] = value
         return value
+    }
+
+    /**
+     * Pre-warms `visitorData` and TLS connections in the background at app launch so the very first
+     * video tap skips the `/visitor_id` round-trip and starts playing immediately.
+     */
+    suspend fun prewarm() = withContext(Dispatchers.IO) {
+        coroutineScope {
+            val visionOsUa = runCatching { YoutubeParsingHelper.getVisionOsUserAgent(null) }
+                .getOrDefault("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15")
+            val iosUa = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+            launchWarm(
+                PlayerClientProfile(
+                    label = "visionos",
+                    clientName = "VISIONOS",
+                    clientVersion = VISIONOS_CLIENT_VERSION,
+                    clientId = "101",
+                    userAgent = visionOsUa,
+                    extraClientJson = ""","clientScreen":"WATCH","platform":"MOBILE","deviceMake":"Apple","deviceModel":"RealityDevice17,1","osName":"visionOS","osVersion":"26.6.0.23O770"""",
+                    supportsCookies = false,
+                    useGapis = true
+                )
+            )
+            launchWarm(
+                PlayerClientProfile(
+                    label = "ios",
+                    clientName = "IOS",
+                    clientVersion = "20.10.4",
+                    clientId = "5",
+                    userAgent = iosUa,
+                    extraClientJson = ""","deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.3.2.22D82"""",
+                    supportsCookies = false,
+                    useGapis = true
+                )
+            )
+        }
+    }
+
+    private fun kotlinx.coroutines.CoroutineScope.launchWarm(profile: PlayerClientProfile) {
+        async(Dispatchers.IO) {
+            runCatching { clientVisitorData(profile) }
+        }
     }
 
     private data class PlayerClientProfile(
@@ -638,15 +702,52 @@ class InnerTubeAccountClient(
     }
 
     fun resetNetworkState() {
-        cachedVisitorData = null
+        visitorDataByClient.clear()
         visionOsCooldownUntilMs = 0L
     }
 
     /**
-     * Fetches playable streams AND watch-next recommendations using late-2026 non-POT
-     * InnerTube clients (`VISIONOS`, `ANDROID_VR`, `TVHTML5_SIMPLY_EMBEDDED_PLAYER`, `TVHTML5` Samsung Tizen,
-     * `TVHTML5` Cobalt, `TVHTML5_SIMPLY` PS4, and `WEB` Safari HLS) paired with pure-Kotlin
-     * QuackJS signature & `n`-parameter deciphering (zero Mozilla Rhino, zero CPU overheating).
+     * Searches active live broadcasts using YouTube's official `Features: Live` filter (`EgJAAQ==`).
+     */
+    suspend fun searchLiveStreams(query: String): List<VideoItem> = withContext(Dispatchers.IO) {
+        val effectiveQuery = query.trim().ifBlank { "live" }
+        val payload = """
+            {
+              "context": {
+                "client": {
+                  "clientName": "WEB",
+                  "clientVersion": "$WEB_CLIENT_VERSION",
+                  "hl": "en",
+                  "gl": "US"
+                }
+              },
+              "query": ${Json.encodeToString(kotlinx.serialization.serializer<String>(), effectiveQuery)},
+              "params": "EgJAAQ=="
+            }
+        """.trimIndent()
+        val req = Request.Builder()
+            .url("$ORIGIN/youtubei/v1/search?prettyPrint=false")
+            .post(payload.toRequestBody(JSON_MEDIA))
+            .header("User-Agent", OkHttpDownloader.USER_AGENT)
+            .header("Origin", ORIGIN)
+            .header("Referer", "$ORIGIN/")
+            .header("X-Youtube-Client-Name", "1")
+            .header("X-Youtube-Client-Version", WEB_CLIENT_VERSION)
+            .build()
+        runCatching {
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use emptyList()
+                val body = resp.body?.string().orEmpty()
+                parseVideosFromBrowseJson(body).map { it.copy(isLive = true, durationSeconds = -1L) }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Fast stream extraction using non-POT InnerTube clients (`VISIONOS`, `IOS`, `ANDROID_VR`,
+     * `TVHTML5` Tizen, `TVHTML5_SIMPLY`, and `WEB` Safari HLS).
+     * Decoupled from `/youtubei/v1/next` so ExoPlayer begins buffering immediately without waiting
+     * for the ~800 KB recommendations JSON.
      */
     suspend fun getSignedInVideoDetails(
         videoId: String,
@@ -655,13 +756,11 @@ class InnerTubeAccountClient(
         val current = if (allowCookies) sessionStore.session.value else null
 
         coroutineScope {
-            val nextDeferred = async { fetchWatchNext(videoId, current) }
-
             val visionOsUa = YoutubeParsingHelper.getVisionOsUserAgent(null)
-            val androidVrUa =
-                "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
             val iosUa =
                 "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+            val androidVrUa =
+                "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
             val ps4EmbedUa =
                 "Mozilla/5.0 (PlayStation; PlayStation 4/12.02) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Safari/605.1.15"
             val ps4LeanbackUa =
@@ -673,9 +772,9 @@ class InnerTubeAccountClient(
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)"
 
             val fastApiClient = okHttpClient.newBuilder()
-                .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
-                .callTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(7, java.util.concurrent.TimeUnit.SECONDS)
+                .callTimeout(9, java.util.concurrent.TimeUnit.SECONDS)
                 .build()
 
             val hlsProbeClient = okHttpClient.newBuilder()
@@ -702,24 +801,24 @@ class InnerTubeAccountClient(
                 }
                 add(
                     PlayerClientProfile(
-                        label = "android_vr",
-                        clientName = "ANDROID_VR",
-                        clientVersion = "1.60.19",
-                        clientId = "28",
-                        userAgent = androidVrUa,
-                        extraClientJson = ""","deviceMake":"Oculus","deviceModel":"Quest 3","osName":"Android","osVersion":"12L","androidSdkVersion":32""",
-                        supportsCookies = false,
-                        useGapis = true
-                    )
-                )
-                add(
-                    PlayerClientProfile(
                         label = "ios",
                         clientName = "IOS",
                         clientVersion = "20.10.4",
                         clientId = "5",
                         userAgent = iosUa,
                         extraClientJson = ""","deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iPhone","osVersion":"18.3.2.22D82"""",
+                        supportsCookies = false,
+                        useGapis = true
+                    )
+                )
+                add(
+                    PlayerClientProfile(
+                        label = "android_vr",
+                        clientName = "ANDROID_VR",
+                        clientVersion = "1.60.19",
+                        clientId = "28",
+                        userAgent = androidVrUa,
+                        extraClientJson = ""","deviceMake":"Oculus","deviceModel":"Quest 3","osName":"Android","osVersion":"12L","androidSdkVersion":32""",
                         supportsCookies = false,
                         useGapis = true
                     )
@@ -791,7 +890,6 @@ class InnerTubeAccountClient(
             var resolved: VideoStreamDetails? = null
 
             for (profile in profiles) {
-                // Mobile/VR gapis clients return direct unthrottled URLs without web signatureTimestamp
                 if (!profile.useGapis && !sigTimestampLoaded) {
                     sigTimestamp = cipherSolver?.getSignatureTimestamp()
                     sigTimestampLoaded = true
@@ -802,7 +900,7 @@ class InnerTubeAccountClient(
                     ""
                 }
                 val cpn = if (profile.useGapis) randomNonce(16) else null
-                val visitorData = if (profile.useGapis) visionOsVisitorData(profile) else null
+                val visitorData = if (profile.useGapis) clientVisitorData(profile) else null
                 val visitorBlock = if (visitorData != null) ""","visitorData":"$visitorData"""" else ""
                 val cpnBlock = if (cpn != null) """"cpn":"$cpn",""" else ""
                 val payload = """
@@ -899,7 +997,8 @@ class InnerTubeAccountClient(
                         }.getOrDefault(false)
                     }
 
-                    if (profile.preferHls && probeHls()) {
+                    // Active live streams and Safari HLS clients play directly via HLS m3u8
+                    if ((profile.preferHls || parsed.video.isLive) && probeHls()) {
                         resolved = parsed.copy(
                             muxedStreams = emptyList(),
                             videoOnlyStreams = emptyList(),
@@ -932,7 +1031,7 @@ class InnerTubeAccountClient(
                         ?: parsed.videoOnlyStreams.firstOrNull()
                     val candidateAudio = parsed.bestAudioStream(preferOriginal = true)
 
-                    val adaptiveOk = if (candidateVideoOnly != null && candidateAudio != null) {
+                    val adaptiveOk = if (!parsed.video.isLive && candidateVideoOnly != null && candidateAudio != null) {
                         val vDeferred = async { probeDirect(candidateVideoOnly.url) }
                         val aDeferred = async { probeDirect(candidateAudio.url) }
                         vDeferred.await() && aDeferred.await()
@@ -947,13 +1046,13 @@ class InnerTubeAccountClient(
 
                     // 2. If adaptive DASH failed, probe muxed progressive MP4 (e.g. ANDROID_VR itag 18) and strip broken DASH
                     val bestMuxed = parsed.muxedStreams.maxByOrNull { it.height }
-                    if (bestMuxed != null && probeDirect(bestMuxed.url)) {
+                    if (!parsed.video.isLive && bestMuxed != null && probeDirect(bestMuxed.url)) {
                         resolved = parsed.copy(videoOnlyStreams = emptyList())
                         break
                     }
 
                     // 3. Audio-only fallback if response only carried audio streams
-                    if (parsed.videoOnlyStreams.isEmpty() && parsed.muxedStreams.isEmpty() &&
+                    if (!parsed.video.isLive && parsed.videoOnlyStreams.isEmpty() && parsed.muxedStreams.isEmpty() &&
                         candidateAudio != null && probeDirect(candidateAudio.url)
                     ) {
                         resolved = parsed
@@ -973,19 +1072,10 @@ class InnerTubeAccountClient(
             }
 
             if (resolved == null) {
-                nextDeferred.cancel()
                 return@coroutineScope Result.failure(IllegalStateException(lastError))
             }
 
-            val watchNext = nextDeferred.await()
-            val merged = resolved.copy(
-                video = resolved.video.copy(
-                    channelAvatarUrl = resolved.video.channelAvatarUrl ?: watchNext.channelAvatarUrl
-                ),
-                likeCount = if (resolved.likeCount >= 0) resolved.likeCount else watchNext.likeCount,
-                relatedVideos = watchNext.relatedVideos.filter { it.id != videoId }
-            )
-            Result.success(merged)
+            Result.success(resolved)
         }
     }
 

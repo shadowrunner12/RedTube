@@ -190,4 +190,32 @@
     <string name="collapse_comments">بستن</string>
     <string name="open_youtube_links_title">باز کردن پیش‌فرض لینک‌های یوتیوب</string>
     <string name="open_youtube_links_desc">برای انتخاب youtube.com و youtu.be در تنظیمات پیش‌فرض اندروید ضربه بزنید</string>
+
+    <!-- YouTube UI, Categories, Live Streams & Playlists -->
+    <string name="nav_you">شما</string>
+    <string name="cat_all">همه</string>
+    <string name="cat_live">پخش زنده</string>
+    <string name="cat_gaming">بازی</string>
+    <string name="cat_news">اخبار</string>
+    <string name="cat_tech">فناوری</string>
+    <string name="cat_podcasts">پادکست</string>
+    <string name="cat_science">علمی</string>
+    <string name="cat_sports">ورزشی</string>
+    <string name="cat_movies">سینما</string>
+    <string name="filter_channels">کانال‌ها</string>
+    <string name="watching_live_format">%1$s در حال تماشا</string>
+    <string name="videos_count_format">%1$s ویدیو</string>
+    <string name="view_full_playlist">مشاهده کامل فهرست پخش</string>
+    <string name="play_all">پخش همه</string>
+    <string name="shuffle">پخش تصادفی</string>
+    <string name="save_playlist">ذخیره فهرست پخش</string>
+    <string name="playlist_saved">فهرست پخش در کتابخانه ذخیره شد</string>
+    <string name="play_next_in_queue">پخش بعدی در صف</string>
+    <string name="added_to_queue">به صف پخش اضافه شد</string>
+    <string name="queue_label">صف پخش</string>
+    <string name="next_track">بعدی</string>
+    <string name="previous_track">قبلی</string>
+    <string name="view_all">مشاهده همه</string>
+    <string name="go_to_channel">رفتن به کانال</string>
+    <string name="more_options">گزینه‌های بیشتر</string>
 </resources>

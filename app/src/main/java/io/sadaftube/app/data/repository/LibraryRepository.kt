@@ -143,6 +143,17 @@ class LibraryRepository(
         playlistDao.removeItem(playlistId, videoId)
     }
 
+    suspend fun saveRemotePlaylist(title: String, videos: List<VideoItem>): Long {
+        val cleanName = title.trim().ifBlank { "Playlist" }
+        val playlistId = playlistDao.insertPlaylist(PlaylistEntity(name = cleanName))
+        videos.forEach { video ->
+            if (video.id.isNotBlank()) {
+                addToPlaylist(playlistId, video)
+            }
+        }
+        return playlistId
+    }
+
     // --- Downloads ---
     fun observeDownloads(): Flow<List<DownloadEntity>> = downloadDao.observeAll()
     suspend fun getDownload(videoId: String): DownloadEntity? = downloadDao.getById(videoId)

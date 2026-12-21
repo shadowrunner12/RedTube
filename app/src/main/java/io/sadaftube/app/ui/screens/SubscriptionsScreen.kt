@@ -3,28 +3,22 @@ package io.sadaftube.app.ui.screens
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FileUpload
-import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -33,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,20 +39,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
 import io.sadaftube.app.R
 import io.sadaftube.app.data.importexport.SubscriptionImportParser
 import io.sadaftube.app.data.network.RssFeedFetcher
 import io.sadaftube.app.data.repository.LibraryRepository
 import io.sadaftube.app.domain.model.VideoItem
+import io.sadaftube.app.ui.components.ChannelAvatarCircle
 import io.sadaftube.app.ui.components.VideoCard
+import io.sadaftube.app.ui.components.VideoCardSkeleton
 import io.sadaftube.app.ui.theme.BidiUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -70,6 +65,11 @@ fun SubscriptionsScreen(
     rssFeedFetcher: RssFeedFetcher,
     onChannelClick: (String) -> Unit,
     onVideoClick: (VideoItem) -> Unit,
+    onOpenSearch: (() -> Unit)? = null,
+    onPlayNext: ((VideoItem) -> Unit)? = null,
+    onPlayAudioOnly: ((VideoItem) -> Unit)? = null,
+    onDownloadVideo: ((VideoItem) -> Unit)? = null,
+    onSaveToPlaylist: ((VideoItem) -> Unit)? = null,
     isSignedIn: Boolean = false,
     accountSubsLoader: (suspend () -> Result<List<VideoItem>>)? = null,
     modifier: Modifier = Modifier
@@ -123,10 +123,27 @@ fun SubscriptionsScreen(
 
     Scaffold(
         modifier = modifier,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.nav_subscriptions)) },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
+                title = {
+                    Text(
+                        text = stringResource(R.string.nav_subscriptions),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                },
                 actions = {
+                    if (onOpenSearch != null) {
+                        IconButton(onClick = onOpenSearch) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = stringResource(R.string.search_hint)
+                            )
+                        }
+                    }
                     IconButton(onClick = {
                         importLauncher.launch(arrayOf("text/*", "application/json", "text/csv", "*/*"))
                     }) {
@@ -173,72 +190,59 @@ fun SubscriptionsScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 16.dp)
                 ) {
-                    item(key = "channels_strip") {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            items(subscriptions, key = { it.channelId }) { sub ->
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier
-                                        .width(68.dp)
-                                        .clickable { onChannelClick(sub.channelId) }
-                                ) {
-                                    if (!sub.avatarUrl.isNullOrBlank()) {
-                                        AsyncImage(
-                                            model = sub.avatarUrl,
-                                            contentDescription = sub.name,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(52.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                    if (subscriptions.isNotEmpty()) {
+                        item(key = "channels_strip") {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                items(subscriptions, key = { it.channelId }) { sub ->
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .width(68.dp)
+                                            .clickable { onChannelClick(sub.channelId) }
+                                    ) {
+                                        ChannelAvatarCircle(
+                                            avatarUrl = sub.avatarUrl,
+                                            channelName = sub.name,
+                                            sizeDp = 54
                                         )
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(52.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.secondaryContainer),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(Icons.Rounded.Person, contentDescription = null)
-                                        }
+                                        Spacer(modifier = Modifier.height(5.dp))
+                                        Text(
+                                            text = BidiUtils.isolate(sub.name),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center
+                                        )
                                     }
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = BidiUtils.isolate(sub.name),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center
-                                    )
                                 }
                             }
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
                         }
-                        HorizontalDivider()
                     }
 
                     if (isLoading && feedVideos.isEmpty()) {
-                        item(key = "loading") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(32.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator()
-                            }
+                        items(4, key = { "sub_skel_$it" }) {
+                            VideoCardSkeleton()
                         }
                     } else {
                         items(feedVideos, key = { it.id }) { video ->
                             VideoCard(
                                 video = video,
                                 onClick = { onVideoClick(video) },
-                                onChannelClick = {
-                                    if (video.channelId.isNotBlank()) onChannelClick(video.channelId)
-                                }
+                                onChannelClick = video.channelId.takeIf { it.isNotBlank() }?.let { chId ->
+                                    { onChannelClick(chId) }
+                                },
+                                onPlayNext = onPlayNext,
+                                onPlayAudioOnly = onPlayAudioOnly,
+                                onDownloadClick = onDownloadVideo,
+                                onSaveToPlaylistClick = onSaveToPlaylist
                             )
                         }
                     }

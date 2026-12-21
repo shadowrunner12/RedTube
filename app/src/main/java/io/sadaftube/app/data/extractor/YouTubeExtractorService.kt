@@ -6,6 +6,7 @@ import io.sadaftube.app.domain.model.StreamOption
 import io.sadaftube.app.domain.model.VideoItem
 import io.sadaftube.app.domain.model.VideoStreamDetails
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import org.schabi.newpipe.extractor.NewPipe
@@ -28,9 +29,36 @@ import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
+enum class HomeCategory {
+    ALL,
+    LIVE,
+    MUSIC,
+    GAMING,
+    NEWS,
+    PLAYLISTS,
+    TECH,
+    PODCASTS,
+    SCIENCE,
+    SPORTS,
+    MOVIES
+}
+
+enum class SearchFilter {
+    ALL,
+    VIDEOS,
+    LIVE,
+    PLAYLISTS,
+    CHANNELS,
+    MUSIC
+}
+
 data class SearchResponse(
     val videos: List<VideoItem>,
-    val channels: List<ChannelItem>
+    val channels: List<ChannelItem> = emptyList(),
+    val playlists: List<io.sadaftube.app.domain.model.PlaylistSummary> = emptyList(),
+    val nextPage: Page? = null,
+    val query: String = "",
+    val filter: SearchFilter = SearchFilter.ALL
 )
 
 data class ChannelPlaylistItem(
@@ -49,6 +77,21 @@ data class ChannelDetails(
     val playlists: List<ChannelPlaylistItem> = emptyList()
 )
 
+data class PlaylistDetails(
+    val id: String,
+    val title: String,
+    val url: String,
+    val thumbnailUrl: String,
+    val uploaderName: String,
+    val uploaderId: String = "",
+    val uploaderUrl: String = "",
+    val uploaderAvatarUrl: String? = null,
+    val description: String = "",
+    val streamCount: Long = -1L,
+    val videos: List<VideoItem> = emptyList(),
+    val nextPage: Page? = null
+)
+
 data class CommentsPage(
     val comments: List<CommentItem>,
     val nextPage: Page? = null,
@@ -57,9 +100,11 @@ data class CommentsPage(
 
 data class FeedPage(
     val videos: List<VideoItem>,
+    val playlists: List<io.sadaftube.app.domain.model.PlaylistSummary> = emptyList(),
     val nextPage: Page? = null,
     val sourceQuery: String? = null,
     val musicOnly: Boolean = false,
+    val category: HomeCategory = HomeCategory.ALL,
     val fallbackIndex: Int = 0
 )
 
@@ -67,12 +112,14 @@ class YouTubeExtractorService(
     okHttpClient: OkHttpClient,
     private val sessionProvider: () -> io.sadaftube.app.data.auth.GoogleSession? = { null },
     private val isIncognitoProvider: () -> Boolean = { false },
-    private val signedInStreamFallback: (suspend (String) -> Result<VideoStreamDetails>)? = null
+    private val signedInStreamFallback: (suspend (String) -> Result<VideoStreamDetails>)? = null,
+    private val liveSearchFallback: (suspend (String) -> List<VideoItem>)? = null
 ) {
     companion object {
         private val initialized = AtomicBoolean(false)
-        private const val CACHE_MAX_ENTRIES = 32
+        private const val CACHE_MAX_ENTRIES = 48
         private const val CACHE_TTL_MS = 20 * 60 * 1000L // 20 minutes
+        private const val FEED_CACHE_TTL_MS = 10 * 60 * 1000L // 10 minutes
 
         private val VIDEO_DISCOVERY_QUERIES = listOf(
             "trending videos",
@@ -91,14 +138,50 @@ class YouTubeExtractorService(
             "live acoustic session",
             "electronic dance music"
         )
+
+        private val LIVE_DISCOVERY_QUERIES = listOf(
+            "live",
+            "news live",
+            "gaming live",
+            "lofi live radio 24/7",
+            "sports live"
+        )
+
+        private val PLAYLIST_DISCOVERY_QUERIES = listOf(
+            "top music playlist 2026",
+            "chill lofi study playlist",
+            "persian hits playlist",
+            "programming full course playlist",
+            "documentary series playlist",
+            "gaming soundtrack playlist"
+        )
+
+        private val CATEGORY_QUERIES: Map<HomeCategory, List<String>> = mapOf(
+            HomeCategory.ALL to VIDEO_DISCOVERY_QUERIES,
+            HomeCategory.LIVE to LIVE_DISCOVERY_QUERIES,
+            HomeCategory.MUSIC to MUSIC_DISCOVERY_QUERIES,
+            HomeCategory.GAMING to listOf("gaming gameplay 2026", "esports highlights", "walkthrough 4k"),
+            HomeCategory.NEWS to listOf("world breaking news today", "international news analysis", "tech news today"),
+            HomeCategory.PLAYLISTS to PLAYLIST_DISCOVERY_QUERIES,
+            HomeCategory.TECH to listOf("technology review 2026", "software engineering", "ai & gadgets review"),
+            HomeCategory.PODCASTS to listOf("full podcast episode", "tech science podcast", "interview podcast"),
+            HomeCategory.SCIENCE to listOf("science documentary", "space astronomy documentary", "physics explained"),
+            HomeCategory.SPORTS to listOf("sports highlights today", "football match highlights", "champions league highlights"),
+            HomeCategory.MOVIES to listOf("official movie trailer 4k", "film analysis essay", "new cinema trailers")
+        )
     }
+
+    private data class TimedValue<T>(val value: T, val cachedAtMs: Long = System.currentTimeMillis())
 
     private val streamCache: MutableMap<String, VideoStreamDetails> =
         Collections.synchronizedMap(object : LinkedHashMap<String, VideoStreamDetails>(CACHE_MAX_ENTRIES, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, VideoStreamDetails>?): Boolean {
-                return size > CACHE_MAX_ENTRIES
-            }
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, VideoStreamDetails>?): Boolean =
+                size > CACHE_MAX_ENTRIES
         })
+
+    private val feedCache = java.util.concurrent.ConcurrentHashMap<HomeCategory, TimedValue<FeedPage>>()
+    private val playlistCache = java.util.concurrent.ConcurrentHashMap<String, TimedValue<PlaylistDetails>>()
+    private val channelCache = java.util.concurrent.ConcurrentHashMap<String, TimedValue<ChannelDetails>>()
 
     init {
         if (initialized.compareAndSet(false, true)) {
@@ -113,76 +196,197 @@ class YouTubeExtractorService(
         }
     }
 
-    /**
-     * Loads Home or Music feed with reliable fallback and refresh rotation.
-     * - When [musicOnly] is true, tries the music kiosk first and seamlessly falls back
-     *   to YouTube Music search so the Music feed is never empty.
-     * - When [refreshCount] > 0, rotates to fresh discovery queries so pull-to-refresh
-     *   visibly delivers new videos.
-     */
     suspend fun getHomeFeedPage(
         musicOnly: Boolean = false,
         refreshCount: Int = 0
+    ): Result<FeedPage> = getHomeCategoryPage(
+        category = if (musicOnly) HomeCategory.MUSIC else HomeCategory.ALL,
+        refreshCount = refreshCount
+    )
+
+    /**
+     * Loads any YouTube Home category chip (`All`, `Live`, `Music`, `Gaming`, `News`, `Playlists`, etc.)
+     * with instant in-memory caching on initial visits and rotating fresh results on pull-to-refresh.
+     */
+    suspend fun getHomeCategoryPage(
+        category: HomeCategory,
+        refreshCount: Int = 0
     ): Result<FeedPage> = withContext(Dispatchers.IO) {
+        if (refreshCount == 0) {
+            feedCache[category]?.takeIf { System.currentTimeMillis() - it.cachedAtMs < FEED_CACHE_TTL_MS }?.let {
+                return@withContext Result.success(it.value)
+            }
+        }
         runCatching {
             val yt = ServiceList.YouTube
-            if (refreshCount == 0 && !musicOnly) {
-                val kioskResult = runCatching {
-                    val extractor = yt.kioskList.defaultKioskExtractor
-                    extractor.fetchPage()
-                    val page = extractor.initialPage
-                    val videos = page.items
-                        .filterIsInstance<StreamInfoItem>()
-                        .mapNotNull { it.toVideoItem() }
-                    if (videos.isNotEmpty()) {
-                        FeedPage(
-                            videos = videos,
-                            nextPage = page.nextPage,
-                            sourceQuery = null,
-                            musicOnly = false,
-                            fallbackIndex = 0
-                        )
-                    } else null
-                }.getOrNull()
-                if (kioskResult != null) return@runCatching kioskResult
-            }
-
-            if (refreshCount == 0 && musicOnly) {
-                val musicKiosk = runCatching {
-                    val kioskId = yt.kioskList.availableKiosks.firstOrNull {
-                        it.contains("music", ignoreCase = true)
-                    } ?: "trending_music"
-                    val extractor = yt.kioskList.getExtractorById(kioskId, null)
-                    extractor.fetchPage()
-                    val page = extractor.initialPage
-                    val videos = page.items
-                        .filterIsInstance<StreamInfoItem>()
-                        .mapNotNull { it.toVideoItem() }
-                    if (videos.isNotEmpty()) {
-                        FeedPage(
-                            videos = videos,
-                            nextPage = page.nextPage,
-                            sourceQuery = null,
-                            musicOnly = true,
-                            fallbackIndex = 0
-                        )
-                    } else null
-                }.getOrNull()
-                if (musicKiosk != null) return@runCatching musicKiosk
-            }
-
-            val queries = if (musicOnly) MUSIC_DISCOVERY_QUERIES else VIDEO_DISCOVERY_QUERIES
+            val queries = CATEGORY_QUERIES[category] ?: VIDEO_DISCOVERY_QUERIES
             val idx = refreshCount % queries.size
-            fetchSearchPage(queries[idx], musicOnly = musicOnly, fallbackIndex = idx)
+
+            val page: FeedPage = when (category) {
+                HomeCategory.LIVE -> {
+                    val liveQuery = queries[idx]
+                    val fromInnerTube = runCatching { liveSearchFallback?.invoke(liveQuery).orEmpty() }.getOrDefault(emptyList())
+                    val fromKiosk = if (fromInnerTube.isEmpty() && refreshCount == 0) {
+                        fetchKioskVideos(yt, "live").map { it.copy(isLive = true, durationSeconds = -1L) }
+                    } else emptyList()
+                    val combined = (fromInnerTube + fromKiosk).distinctBy { it.id }
+                    if (combined.isNotEmpty()) {
+                        FeedPage(
+                            videos = combined,
+                            sourceQuery = liveQuery,
+                            category = category,
+                            fallbackIndex = idx
+                        )
+                    } else {
+                        val fb = fetchSearchPage("$liveQuery live stream", musicOnly = false, category = category, fallbackIndex = idx)
+                        fb.copy(videos = fb.videos.sortedByDescending { it.isLive })
+                    }
+                }
+
+                HomeCategory.PLAYLISTS -> {
+                    val plQuery = queries[idx]
+                    val extractor = yt.getSearchExtractor(plQuery, listOf(YoutubeSearchQueryHandlerFactory.PLAYLISTS), "")
+                    extractor.fetchPage()
+                    val initial = extractor.initialPage
+                    val playlists = initial.items
+                        .filterIsInstance<org.schabi.newpipe.extractor.playlist.PlaylistInfoItem>()
+                        .mapNotNull { it.toPlaylistSummary() }
+                    FeedPage(
+                        videos = emptyList(),
+                        playlists = playlists,
+                        nextPage = initial.nextPage,
+                        sourceQuery = plQuery,
+                        category = category,
+                        fallbackIndex = idx
+                    )
+                }
+
+                HomeCategory.ALL -> {
+                    val kioskVideos = if (refreshCount == 0) {
+                        runCatching {
+                            val ext = yt.kioskList.defaultKioskExtractor
+                            ext.fetchPage()
+                            val p = ext.initialPage
+                            val vids = p.items.filterIsInstance<StreamInfoItem>().mapNotNull { it.toVideoItem() }
+                            if (vids.isNotEmpty()) FeedPage(videos = vids, nextPage = p.nextPage, category = category) else null
+                        }.getOrNull()
+                    } else null
+                    kioskVideos ?: fetchSearchPage(queries[idx], musicOnly = false, category = category, fallbackIndex = idx)
+                }
+
+                HomeCategory.MUSIC -> {
+                    val kioskMusic = if (refreshCount == 0) fetchKioskFeedPage(yt, "music", category, musicOnly = true) else null
+                    kioskMusic ?: fetchSearchPage(queries[idx], musicOnly = true, category = category, fallbackIndex = idx)
+                }
+
+                HomeCategory.GAMING -> {
+                    val kioskGaming = if (refreshCount == 0) fetchKioskFeedPage(yt, "gaming", category) else null
+                    kioskGaming ?: fetchSearchPage(queries[idx], musicOnly = false, category = category, fallbackIndex = idx)
+                }
+
+                HomeCategory.PODCASTS -> {
+                    val kioskPod = if (refreshCount == 0) fetchKioskFeedPage(yt, "podcast", category) else null
+                    kioskPod ?: fetchSearchPage(queries[idx], musicOnly = false, category = category, fallbackIndex = idx)
+                }
+
+                HomeCategory.MOVIES -> {
+                    val kioskMov = if (refreshCount == 0) fetchKioskFeedPage(yt, "movie", category) else null
+                    kioskMov ?: fetchSearchPage(queries[idx], musicOnly = false, category = category, fallbackIndex = idx)
+                }
+
+                else -> fetchSearchPage(queries[idx], musicOnly = false, category = category, fallbackIndex = idx)
+            }
+
+            if (refreshCount == 0 && (page.videos.isNotEmpty() || page.playlists.isNotEmpty())) {
+                feedCache[category] = TimedValue(page)
+            }
+            page
         }
     }
 
+    private fun fetchKioskVideos(yt: org.schabi.newpipe.extractor.StreamingService, keyword: String): List<VideoItem> {
+        return runCatching {
+            val kioskId = yt.kioskList.availableKiosks.firstOrNull { it.contains(keyword, ignoreCase = true) }
+                ?: return emptyList()
+            val extractor = yt.kioskList.getExtractorById(kioskId, null)
+            extractor.fetchPage()
+            extractor.initialPage.items.filterIsInstance<StreamInfoItem>().mapNotNull { it.toVideoItem() }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun fetchKioskFeedPage(
+        yt: org.schabi.newpipe.extractor.StreamingService,
+        keyword: String,
+        category: HomeCategory,
+        musicOnly: Boolean = false
+    ): FeedPage? {
+        return runCatching {
+            val kioskId = yt.kioskList.availableKiosks.firstOrNull { it.contains(keyword, ignoreCase = true) }
+                ?: return null
+            val extractor = yt.kioskList.getExtractorById(kioskId, null)
+            extractor.fetchPage()
+            val page = extractor.initialPage
+            val videos = page.items.filterIsInstance<StreamInfoItem>().mapNotNull { it.toVideoItem() }
+            if (videos.isNotEmpty()) {
+                FeedPage(
+                    videos = videos,
+                    nextPage = page.nextPage,
+                    musicOnly = musicOnly,
+                    category = category
+                )
+            } else null
+        }.getOrNull()
+    }
+
     /**
-     * Loads the next page for infinite scrolling on Home / Music feed.
+     * Loads the next page for infinite scrolling on any Home category feed.
      */
     suspend fun loadMoreHomeFeed(current: FeedPage): Result<FeedPage> = withContext(Dispatchers.IO) {
         runCatching {
             val yt = ServiceList.YouTube
+            val queries = CATEGORY_QUERIES[current.category] ?: VIDEO_DISCOVERY_QUERIES
+            val nextIdx = (current.fallbackIndex + 1) % queries.size
+
+            if (current.category == HomeCategory.LIVE) {
+                val nextQuery = queries[nextIdx]
+                val live = runCatching { liveSearchFallback?.invoke(nextQuery).orEmpty() }.getOrDefault(emptyList())
+                if (live.isNotEmpty()) {
+                    return@runCatching FeedPage(
+                        videos = live,
+                        sourceQuery = nextQuery,
+                        category = HomeCategory.LIVE,
+                        fallbackIndex = nextIdx
+                    )
+                }
+            }
+
+            if (current.category == HomeCategory.PLAYLISTS) {
+                if (current.nextPage != null && current.sourceQuery != null) {
+                    val ext = yt.getSearchExtractor(current.sourceQuery, listOf(YoutubeSearchQueryHandlerFactory.PLAYLISTS), "")
+                    val next = ext.getPage(current.nextPage)
+                    val morePl = next.items
+                        .filterIsInstance<org.schabi.newpipe.extractor.playlist.PlaylistInfoItem>()
+                        .mapNotNull { it.toPlaylistSummary() }
+                    if (morePl.isNotEmpty()) {
+                        return@runCatching current.copy(playlists = morePl, nextPage = next.nextPage)
+                    }
+                }
+                val q = queries[nextIdx]
+                val ext = yt.getSearchExtractor(q, listOf(YoutubeSearchQueryHandlerFactory.PLAYLISTS), "")
+                ext.fetchPage()
+                val p = ext.initialPage
+                return@runCatching FeedPage(
+                    videos = emptyList(),
+                    playlists = p.items
+                        .filterIsInstance<org.schabi.newpipe.extractor.playlist.PlaylistInfoItem>()
+                        .mapNotNull { it.toPlaylistSummary() },
+                    nextPage = p.nextPage,
+                    sourceQuery = q,
+                    category = HomeCategory.PLAYLISTS,
+                    fallbackIndex = nextIdx
+                )
+            }
+
             if (current.nextPage != null && current.sourceQuery != null) {
                 val filters = if (current.musicOnly) {
                     listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS)
@@ -200,19 +404,22 @@ class YouTubeExtractorService(
                         nextPage = next.nextPage,
                         sourceQuery = current.sourceQuery,
                         musicOnly = current.musicOnly,
+                        category = current.category,
                         fallbackIndex = current.fallbackIndex
                     )
                 }
             }
 
-            // Kiosk ended or had only 1 page -> seamlessly continue with next discovery query
-            val queries = if (current.musicOnly) MUSIC_DISCOVERY_QUERIES else VIDEO_DISCOVERY_QUERIES
-            val nextIdx = (current.fallbackIndex + 1) % queries.size
-            fetchSearchPage(queries[nextIdx], musicOnly = current.musicOnly, fallbackIndex = nextIdx)
+            fetchSearchPage(queries[nextIdx], musicOnly = current.musicOnly, category = current.category, fallbackIndex = nextIdx)
         }
     }
 
-    private fun fetchSearchPage(query: String, musicOnly: Boolean, fallbackIndex: Int): FeedPage {
+    private fun fetchSearchPage(
+        query: String,
+        musicOnly: Boolean,
+        category: HomeCategory = HomeCategory.ALL,
+        fallbackIndex: Int = 0
+    ): FeedPage {
         val yt = ServiceList.YouTube
         val filters = if (musicOnly) {
             listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS)
@@ -232,6 +439,7 @@ class YouTubeExtractorService(
                     nextPage = page.nextPage,
                     sourceQuery = query,
                     musicOnly = musicOnly,
+                    category = category,
                     fallbackIndex = fallbackIndex
                 )
             } else null
@@ -239,7 +447,6 @@ class YouTubeExtractorService(
 
         if (primary != null) return primary
 
-        // If YouTube Music filter returned empty, fall back to standard YouTube music search
         val fallbackExtractor = yt.getSearchExtractor(query, emptyList(), "")
         fallbackExtractor.fetchPage()
         val page = fallbackExtractor.initialPage
@@ -251,6 +458,7 @@ class YouTubeExtractorService(
             nextPage = page.nextPage,
             sourceQuery = query,
             musicOnly = false,
+            category = category,
             fallbackIndex = fallbackIndex
         )
     }
@@ -258,30 +466,154 @@ class YouTubeExtractorService(
     suspend fun getTrending(musicOnly: Boolean = false): Result<List<VideoItem>> =
         getHomeFeedPage(musicOnly = musicOnly, refreshCount = 0).map { it.videos }
 
-    suspend fun search(query: String, musicOnly: Boolean = false): Result<SearchResponse> = withContext(Dispatchers.IO) {
+    suspend fun search(
+        query: String,
+        musicOnly: Boolean = false,
+        filter: SearchFilter = if (musicOnly) SearchFilter.MUSIC else SearchFilter.ALL
+    ): Result<SearchResponse> = withContext(Dispatchers.IO) {
         runCatching {
             val yt = ServiceList.YouTube
-            val filters = if (musicOnly) {
-                listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS)
-            } else {
-                emptyList()
+            if (filter == SearchFilter.LIVE) {
+                val liveVideos = runCatching { liveSearchFallback?.invoke(query).orEmpty() }.getOrDefault(emptyList())
+                if (liveVideos.isNotEmpty()) {
+                    return@runCatching SearchResponse(
+                        videos = liveVideos,
+                        query = query,
+                        filter = filter
+                    )
+                }
             }
-            val extractor = yt.getSearchExtractor(query, filters, "")
+
+            val contentFilters = when (filter) {
+                SearchFilter.ALL -> emptyList()
+                SearchFilter.VIDEOS -> listOf(YoutubeSearchQueryHandlerFactory.VIDEOS)
+                SearchFilter.LIVE -> listOf(YoutubeSearchQueryHandlerFactory.VIDEOS)
+                SearchFilter.PLAYLISTS -> listOf(YoutubeSearchQueryHandlerFactory.PLAYLISTS)
+                SearchFilter.CHANNELS -> listOf(YoutubeSearchQueryHandlerFactory.CHANNELS)
+                SearchFilter.MUSIC -> listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS)
+            }
+            val effectiveQuery = if (filter == SearchFilter.LIVE) "$query live" else query
+            val extractor = yt.getSearchExtractor(effectiveQuery, contentFilters, "")
             extractor.fetchPage()
-            val items = extractor.initialPage.items
+            val page = extractor.initialPage
+            val items = page.items
             val videos = items.filterIsInstance<StreamInfoItem>().mapNotNull { it.toVideoItem() }
+                .let { list -> if (filter == SearchFilter.LIVE) list.sortedByDescending { it.isLive } else list }
             val channels = items.filterIsInstance<ChannelInfoItem>().map { it.toChannelItem() }
-            if (videos.isEmpty() && musicOnly) {
+            val playlists = items
+                .filterIsInstance<org.schabi.newpipe.extractor.playlist.PlaylistInfoItem>()
+                .mapNotNull { it.toPlaylistSummary() }
+
+            if (videos.isEmpty() && filter == SearchFilter.MUSIC) {
                 val fallback = yt.getSearchExtractor("$query music", emptyList(), "")
                 fallback.fetchPage()
-                val fbItems = fallback.initialPage.items
+                val fbPage = fallback.initialPage
                 SearchResponse(
-                    videos = fbItems.filterIsInstance<StreamInfoItem>().mapNotNull { it.toVideoItem() },
-                    channels = fbItems.filterIsInstance<ChannelInfoItem>().map { it.toChannelItem() }
+                    videos = fbPage.items.filterIsInstance<StreamInfoItem>().mapNotNull { it.toVideoItem() },
+                    channels = fbPage.items.filterIsInstance<ChannelInfoItem>().map { it.toChannelItem() },
+                    playlists = fbPage.items
+                        .filterIsInstance<org.schabi.newpipe.extractor.playlist.PlaylistInfoItem>()
+                        .mapNotNull { it.toPlaylistSummary() },
+                    nextPage = fbPage.nextPage,
+                    query = query,
+                    filter = SearchFilter.ALL
                 )
             } else {
-                SearchResponse(videos = videos, channels = channels)
+                SearchResponse(
+                    videos = videos,
+                    channels = channels,
+                    playlists = playlists,
+                    nextPage = page.nextPage,
+                    query = effectiveQuery,
+                    filter = filter
+                )
             }
+        }
+    }
+
+    suspend fun loadMoreSearch(current: SearchResponse): Result<SearchResponse> = withContext(Dispatchers.IO) {
+        val nextPage = current.nextPage ?: return@withContext Result.success(current.copy(nextPage = null))
+        if (current.query.isBlank() || current.filter == SearchFilter.LIVE) {
+            return@withContext Result.success(current.copy(nextPage = null))
+        }
+        runCatching {
+            val yt = ServiceList.YouTube
+            val contentFilters = when (current.filter) {
+                SearchFilter.ALL -> emptyList()
+                SearchFilter.VIDEOS -> listOf(YoutubeSearchQueryHandlerFactory.VIDEOS)
+                SearchFilter.LIVE -> listOf(YoutubeSearchQueryHandlerFactory.VIDEOS)
+                SearchFilter.PLAYLISTS -> listOf(YoutubeSearchQueryHandlerFactory.PLAYLISTS)
+                SearchFilter.CHANNELS -> listOf(YoutubeSearchQueryHandlerFactory.CHANNELS)
+                SearchFilter.MUSIC -> listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS)
+            }
+            val extractor = yt.getSearchExtractor(current.query, contentFilters, "")
+            val more = extractor.getPage(nextPage)
+            SearchResponse(
+                videos = more.items.filterIsInstance<StreamInfoItem>().mapNotNull { it.toVideoItem() },
+                channels = more.items.filterIsInstance<ChannelInfoItem>().map { it.toChannelItem() },
+                playlists = more.items
+                    .filterIsInstance<org.schabi.newpipe.extractor.playlist.PlaylistInfoItem>()
+                    .mapNotNull { it.toPlaylistSummary() },
+                nextPage = more.nextPage,
+                query = current.query,
+                filter = current.filter
+            )
+        }
+    }
+
+    suspend fun getPlaylistDetails(
+        playlistIdOrUrl: String,
+        forceRefresh: Boolean = false
+    ): Result<PlaylistDetails> = withContext(Dispatchers.IO) {
+        val plId = extractPlaylistId(playlistIdOrUrl) ?: playlistIdOrUrl.trim()
+        val url = if (playlistIdOrUrl.startsWith("http")) {
+            playlistIdOrUrl
+        } else {
+            "https://www.youtube.com/playlist?list=$plId"
+        }
+        if (!forceRefresh) {
+            playlistCache[plId]?.takeIf { System.currentTimeMillis() - it.cachedAtMs < FEED_CACHE_TTL_MS }?.let {
+                return@withContext Result.success(it.value)
+            }
+        }
+        runCatching {
+            val info = org.schabi.newpipe.extractor.playlist.PlaylistInfo.getInfo(ServiceList.YouTube, url)
+            val videos = info.relatedItems
+                .filterIsInstance<StreamInfoItem>()
+                .mapNotNull { it.toVideoItem() }
+            val thumb = info.thumbnails.maxByOrNull { it.width }?.url
+                ?: videos.firstOrNull()?.thumbnailUrl.orEmpty()
+            val details = PlaylistDetails(
+                id = extractPlaylistId(info.url) ?: info.id ?: plId,
+                title = info.name.orEmpty(),
+                url = info.url ?: url,
+                thumbnailUrl = thumb,
+                uploaderName = info.uploaderName.orEmpty(),
+                uploaderId = extractChannelId(info.uploaderUrl).orEmpty(),
+                uploaderUrl = info.uploaderUrl.orEmpty(),
+                uploaderAvatarUrl = info.uploaderAvatars.maxByOrNull { it.width }?.url,
+                description = info.description?.content.orEmpty(),
+                streamCount = if (info.streamCount > 0) info.streamCount else videos.size.toLong(),
+                videos = videos,
+                nextPage = info.nextPage
+            )
+            playlistCache[plId] = TimedValue(details)
+            details
+        }
+    }
+
+    suspend fun loadMorePlaylistItems(
+        playlistUrl: String,
+        nextPage: Page
+    ): Result<Pair<List<VideoItem>, Page?>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val more = org.schabi.newpipe.extractor.playlist.PlaylistInfo.getMoreItems(
+                ServiceList.YouTube,
+                playlistUrl,
+                nextPage
+            )
+            val videos = more.items.filterIsInstance<StreamInfoItem>().mapNotNull { it.toVideoItem() }
+            videos to more.nextPage
         }
     }
 
@@ -356,8 +688,8 @@ class YouTubeExtractorService(
 
     private fun CommentsInfoItem.toCommentItem(): CommentItem {
         val body = commentText
-        val raw = body?.content.orEmpty()
-        val text = if (body != null && body.type == Description.Type.HTML) {
+        val raw = body.content.orEmpty()
+        val text = if (body.type == Description.Type.HTML) {
             androidx.core.text.HtmlCompat.fromHtml(raw, androidx.core.text.HtmlCompat.FROM_HTML_MODE_LEGACY)
                 .toString().trim()
         } else raw
@@ -383,82 +715,103 @@ class YouTubeExtractorService(
         getVideoDetails(videoId)
     }
 
-    suspend fun getChannelDetails(channelUrlOrId: String): Result<ChannelDetails> = withContext(Dispatchers.IO) {
-        runCatching {
-            val url = if (channelUrlOrId.startsWith("http")) {
-                channelUrlOrId
-            } else {
-                "https://www.youtube.com/channel/$channelUrlOrId"
+    suspend fun getChannelDetails(channelUrlOrId: String, forceRefresh: Boolean = false): Result<ChannelDetails> =
+        withContext(Dispatchers.IO) {
+            val cacheKey = channelUrlOrId.trim()
+            if (!forceRefresh) {
+                channelCache[cacheKey]?.takeIf { System.currentTimeMillis() - it.cachedAtMs < FEED_CACHE_TTL_MS }?.let {
+                    return@withContext Result.success(it.value)
+                }
             }
-            val info = ChannelInfo.getInfo(ServiceList.YouTube, url)
-            val channelItem = ChannelItem(
-                id = extractChannelId(info.url) ?: info.id,
-                name = info.name ?: "",
-                url = info.url ?: url,
-                avatarUrl = info.avatars.maxByOrNull { it.width }?.url,
-                bannerUrl = info.banners.maxByOrNull { it.width }?.url,
-                subscriberCount = info.subscriberCount,
-                description = info.description ?: ""
-            )
-            fun fetchTabVideos(filterKeyword: String): List<VideoItem> {
-                val tab = info.tabs.firstOrNull { t ->
-                    t.contentFilters.any { it.contains(filterKeyword, ignoreCase = true) }
-                } ?: return emptyList()
-                return runCatching {
-                    ChannelTabInfo.getInfo(ServiceList.YouTube, tab)
-                        .relatedItems
-                        .filterIsInstance<StreamInfoItem>()
-                        .mapNotNull { it.toVideoItem() }
-                }.getOrDefault(emptyList())
-            }
+            runCatching {
+                val url = if (channelUrlOrId.startsWith("http")) {
+                    channelUrlOrId
+                } else {
+                    "https://www.youtube.com/channel/$channelUrlOrId"
+                }
+                val info = ChannelInfo.getInfo(ServiceList.YouTube, url)
+                val channelItem = ChannelItem(
+                    id = extractChannelId(info.url) ?: info.id,
+                    name = info.name ?: "",
+                    url = info.url ?: url,
+                    avatarUrl = info.avatars.maxByOrNull { it.width }?.url,
+                    bannerUrl = info.banners.maxByOrNull { it.width }?.url,
+                    subscriberCount = info.subscriberCount,
+                    description = info.description ?: ""
+                )
 
-            fun fetchTabPlaylists(): List<ChannelPlaylistItem> {
-                val tab = info.tabs.firstOrNull { t ->
-                    t.contentFilters.any { it.contains("playlist", ignoreCase = true) }
-                } ?: return emptyList()
-                return runCatching {
-                    ChannelTabInfo.getInfo(ServiceList.YouTube, tab)
-                        .relatedItems
-                        .filterIsInstance<org.schabi.newpipe.extractor.playlist.PlaylistInfoItem>()
-                        .map { pl ->
-                            ChannelPlaylistItem(
-                                id = pl.url ?: pl.name.orEmpty(),
-                                title = pl.name.orEmpty(),
-                                url = pl.url.orEmpty(),
-                                thumbnailUrl = pl.thumbnails.maxByOrNull { it.width }?.url.orEmpty(),
-                                streamCount = pl.streamCount
-                            )
-                        }
-                }.getOrDefault(emptyList())
-            }
-
-            val videos = fetchTabVideos("video").ifEmpty {
-                val firstTab = info.tabs.firstOrNull()
-                if (firstTab != null) {
-                    runCatching {
-                        ChannelTabInfo.getInfo(ServiceList.YouTube, firstTab)
+                fun fetchTabVideos(filterKeyword: String, markLive: Boolean = false): List<VideoItem> {
+                    val tab = info.tabs.firstOrNull { t ->
+                        t.contentFilters.any { it.contains(filterKeyword, ignoreCase = true) }
+                    } ?: return emptyList()
+                    return runCatching {
+                        ChannelTabInfo.getInfo(ServiceList.YouTube, tab)
                             .relatedItems
                             .filterIsInstance<StreamInfoItem>()
                             .mapNotNull { it.toVideoItem() }
+                            .map { if (markLive && it.durationSeconds <= 0L) it.copy(isLive = true) else it }
                     }.getOrDefault(emptyList())
-                } else emptyList()
-            }
-            val shorts = fetchTabVideos("short")
-            val livestreams = fetchTabVideos("live")
-            val playlists = fetchTabPlaylists()
+                }
 
-            ChannelDetails(
-                channel = channelItem,
-                videos = videos,
-                shorts = shorts,
-                livestreams = livestreams,
-                playlists = playlists
-            )
+                fun fetchTabPlaylists(): List<ChannelPlaylistItem> {
+                    val tab = info.tabs.firstOrNull { t ->
+                        t.contentFilters.any { it.contains("playlist", ignoreCase = true) }
+                    } ?: return emptyList()
+                    return runCatching {
+                        ChannelTabInfo.getInfo(ServiceList.YouTube, tab)
+                            .relatedItems
+                            .filterIsInstance<org.schabi.newpipe.extractor.playlist.PlaylistInfoItem>()
+                            .map { pl ->
+                                val plUrl = pl.url.orEmpty()
+                                ChannelPlaylistItem(
+                                    id = extractPlaylistId(plUrl) ?: plUrl.ifBlank { pl.name.orEmpty() },
+                                    title = pl.name.orEmpty(),
+                                    url = plUrl,
+                                    thumbnailUrl = pl.thumbnails.maxByOrNull { it.width }?.url.orEmpty(),
+                                    streamCount = pl.streamCount
+                                )
+                            }
+                    }.getOrDefault(emptyList())
+                }
+
+                // Fetch all 4 channel tabs concurrently (4x faster channel screen load)
+                kotlinx.coroutines.coroutineScope {
+                    val videosDef = async {
+                        fetchTabVideos("video").ifEmpty {
+                            val firstTab = info.tabs.firstOrNull()
+                            if (firstTab != null) {
+                                runCatching {
+                                    ChannelTabInfo.getInfo(ServiceList.YouTube, firstTab)
+                                        .relatedItems
+                                        .filterIsInstance<StreamInfoItem>()
+                                        .mapNotNull { it.toVideoItem() }
+                                }.getOrDefault(emptyList())
+                            } else emptyList()
+                        }
+                    }
+                    val shortsDef = async { fetchTabVideos("short") }
+                    val liveDef = async { fetchTabVideos("live", markLive = true) }
+                    val playlistsDef = async { fetchTabPlaylists() }
+
+                    val details = ChannelDetails(
+                        channel = channelItem,
+                        videos = videosDef.await(),
+                        shorts = shortsDef.await(),
+                        livestreams = liveDef.await(),
+                        playlists = playlistsDef.await()
+                    )
+                    channelCache[cacheKey] = TimedValue(details)
+                    channelCache[channelItem.id] = TimedValue(details)
+                    details
+                }
+            }
         }
-    }
 
     fun clearCache() {
         streamCache.clear()
+        feedCache.clear()
+        playlistCache.clear()
+        channelCache.clear()
     }
 
     private fun StreamInfo.toVideoStreamDetails(): VideoStreamDetails {
@@ -566,6 +919,7 @@ class YouTubeExtractorService(
         val videoId = extractVideoId(url) ?: return null
         val thumb = thumbnails.maxByOrNull { it.width }?.url ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
         val avatar = uploaderAvatars.maxByOrNull { it.width }?.url
+        val live = streamType == StreamType.LIVE_STREAM || streamType == StreamType.AUDIO_LIVE_STREAM
         return VideoItem(
             id = videoId,
             title = name ?: "",
@@ -574,11 +928,27 @@ class YouTubeExtractorService(
             channelUrl = uploaderUrl ?: "",
             channelAvatarUrl = avatar,
             thumbnailUrl = thumb,
-            durationSeconds = duration,
+            durationSeconds = if (live) -1L else duration,
             viewCount = viewCount,
             uploadDate = textualUploadDate ?: "",
             isShort = isShortFormContent,
-            isLive = streamType == StreamType.LIVE_STREAM || streamType == StreamType.AUDIO_LIVE_STREAM
+            isLive = live
+        )
+    }
+
+    private fun org.schabi.newpipe.extractor.playlist.PlaylistInfoItem.toPlaylistSummary():
+        io.sadaftube.app.domain.model.PlaylistSummary? {
+        val plUrl = url.orEmpty()
+        val plId = extractPlaylistId(plUrl) ?: plUrl.takeIf { it.isNotBlank() } ?: return null
+        val thumb = thumbnails.maxByOrNull { it.width }?.url.orEmpty()
+        return io.sadaftube.app.domain.model.PlaylistSummary(
+            id = plId,
+            title = name.orEmpty(),
+            url = if (plUrl.isNotBlank()) plUrl else "https://www.youtube.com/playlist?list=$plId",
+            thumbnailUrl = thumb,
+            uploaderName = uploaderName.orEmpty(),
+            uploaderUrl = uploaderUrl.orEmpty(),
+            streamCount = streamCount
         )
     }
 
@@ -608,6 +978,19 @@ class YouTubeExtractorService(
         for (regex in patterns) {
             val match = regex.find(urlOrId)
             if (match != null) return match.groupValues[1]
+        }
+        return null
+    }
+
+    fun extractPlaylistId(urlOrId: String?): String? {
+        if (urlOrId.isNullOrBlank()) return null
+        val trimmed = urlOrId.trim()
+        val match = Regex("""[?&]list=([a-zA-Z0-9_-]+)""").find(trimmed)
+        if (match != null) return match.groupValues[1]
+        if (!trimmed.contains("/") && !trimmed.contains("?") && trimmed.length >= 12 &&
+            trimmed.all { it.isLetterOrDigit() || it == '-' || it == '_' }
+        ) {
+            return trimmed
         }
         return null
     }

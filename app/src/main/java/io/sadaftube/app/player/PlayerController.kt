@@ -50,6 +50,10 @@ data class PlayerUiState(
     val currentVideo: VideoItem? = null,
     val streamDetails: VideoStreamDetails? = null,
     val relatedVideos: List<VideoItem> = emptyList(),
+    val relatedLoading: Boolean = false,
+    val queueTitle: String? = null,
+    val queueVideos: List<VideoItem> = emptyList(),
+    val queueIndex: Int = -1,
     val selectedQuality: StreamOption? = null,
     val audioOnlyMode: Boolean = false,
     val originalAudioLocked: Boolean = true,
@@ -83,7 +87,14 @@ data class PlayerUiState(
     val errorMessage: String? = null,
     val relatedLikes: Map<String, Long> = emptyMap(),
     val sleepTimerEndMs: Long = 0L
-)
+) {
+    val hasActiveQueue: Boolean
+        get() = queueVideos.isNotEmpty()
+    val hasNextInQueue: Boolean
+        get() = queueVideos.isNotEmpty() && queueIndex in 0 until (queueVideos.size - 1)
+    val hasPreviousInQueue: Boolean
+        get() = queueVideos.isNotEmpty() && queueIndex > 0
+}
 
 @OptIn(UnstableApi::class)
 class PlayerController(
@@ -94,6 +105,7 @@ class PlayerController(
     private val dislikeClient: ReturnYouTubeDislikeClient,
     private val libraryRepository: LibraryRepository,
     private val watchNextFallback: (suspend (String) -> List<VideoItem>)? = null,
+    private val watchNextMetaFallback: (suspend (String) -> io.sadaftube.app.data.auth.WatchNextMeta)? = null,
     private val commentClient: io.sadaftube.app.data.auth.InnerTubeCommentClient? = null,
     private val isSignedIn: () -> Boolean = { false },
     private val onResetNetworkState: (() -> Unit)? = null,
@@ -121,8 +133,18 @@ class PlayerController(
     private var familyVideoId: String? = null
     private var familyAttempts = 0
 
+    private val fastLoadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+        .setBufferDurationsMs(
+            /* minBufferMs = */ 15_000,
+            /* maxBufferMs = */ 50_000,
+            /* bufferForPlaybackMs = */ 1_000,
+            /* bufferForPlaybackAfterRebufferMs = */ 2_500
+        )
+        .build()
+
     val exoPlayer: ExoPlayer = ExoPlayer.Builder(appContext)
         .setMediaSourceFactory(DefaultMediaSourceFactory(defaultDataSourceFactory))
+        .setLoadControl(fastLoadControl)
         .setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -155,10 +177,17 @@ class PlayerController(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED && currentSettings.autoplayNext) {
-                    val nextRel = _uiState.value.relatedVideos.firstOrNull()
-                        ?: _uiState.value.streamDetails?.relatedVideos?.firstOrNull()
-                    nextRel?.let { playVideo(it) }
+                if (playbackState == Player.STATE_ENDED) {
+                    val state = _uiState.value
+                    if (state.hasNextInQueue) {
+                        playQueueIndex(state.queueIndex + 1)
+                        return
+                    } else if (currentSettings.autoplayNext) {
+                        val nextRel = state.relatedVideos.firstOrNull()
+                            ?: state.streamDetails?.relatedVideos?.firstOrNull()
+                        nextRel?.let { playVideo(it, keepQueue = false) }
+                        return
+                    }
                 }
                 val dur = exoPlayer.duration.coerceAtLeast(0L)
                 _uiState.update {
@@ -170,6 +199,12 @@ class PlayerController(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val activeVideoId = _uiState.value.currentVideo?.id ?: return
+                val playerMediaId = exoPlayer.currentMediaItem?.mediaId
+                // Ignore stale errors emitted by an old MediaSource after the user already tapped a new video
+                if (_uiState.value.isLoading || (playerMediaId != null && playerMediaId != activeVideoId)) {
+                    return
+                }
                 val details = _uiState.value.streamDetails
                 val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 if (details != null) {
@@ -352,13 +387,17 @@ class PlayerController(
 
     private suspend fun ensureRelatedVideosLoaded(video: VideoItem, existing: List<VideoItem>) {
         if (existing.isNotEmpty()) {
-            _uiState.update { it.copy(relatedVideos = existing) }
+            _uiState.update { it.copy(relatedVideos = existing, relatedLoading = false) }
             populateRelatedLikesOnce(existing)
             return
         }
-        val fromWatchNext = runCatching {
-            watchNextFallback?.invoke(video.id).orEmpty()
-        }.getOrDefault(emptyList()).filter { it.id != video.id }
+        _uiState.update { state ->
+            if (state.currentVideo?.id == video.id) state.copy(relatedLoading = true) else state
+        }
+        val meta = runCatching { watchNextMetaFallback?.invoke(video.id) }.getOrNull()
+        val fromWatchNext = (meta?.relatedVideos ?: runCatching { watchNextFallback?.invoke(video.id) }.getOrNull())
+            .orEmpty()
+            .filter { it.id != video.id }
 
         val resolvedList = if (fromWatchNext.isNotEmpty()) {
             fromWatchNext
@@ -370,30 +409,164 @@ class PlayerController(
             } else emptyList()
         }
 
-        if (resolvedList.isNotEmpty()) {
-            _uiState.update { state ->
-                if (state.currentVideo?.id == video.id && state.relatedVideos.isEmpty()) {
-                    state.copy(relatedVideos = resolvedList)
-                } else state
+        _uiState.update { state ->
+            if (state.currentVideo?.id != video.id) return@update state
+            val enrichedVideo = if (state.currentVideo.channelAvatarUrl.isNullOrBlank() && !meta?.channelAvatarUrl.isNullOrBlank()) {
+                state.currentVideo.copy(channelAvatarUrl = meta?.channelAvatarUrl)
+            } else {
+                state.currentVideo
             }
+            val enrichedDetails = state.streamDetails?.let { det ->
+                det.copy(
+                    video = enrichedVideo,
+                    likeCount = if (det.likeCount >= 0) det.likeCount else (meta?.likeCount ?: -1L)
+                )
+            }
+            state.copy(
+                currentVideo = enrichedVideo,
+                streamDetails = enrichedDetails,
+                relatedVideos = if (state.relatedVideos.isEmpty()) resolvedList else state.relatedVideos,
+                relatedLoading = false
+            )
+        }
+        if (resolvedList.isNotEmpty()) {
             populateRelatedLikesOnce(resolvedList)
         }
     }
 
-    fun playVideo(video: VideoItem, audioOnly: Boolean = false, expand: Boolean = true) {
+    fun playPlaylist(
+        title: String,
+        videos: List<VideoItem>,
+        startIndex: Int = 0,
+        shuffle: Boolean = false,
+        audioOnly: Boolean = false
+    ) {
+        if (videos.isEmpty()) return
+        val ordered = if (shuffle) {
+            val safeIdx = startIndex.coerceIn(videos.indices)
+            if (startIndex > 0) {
+                val first = videos[safeIdx]
+                listOf(first) + (videos.filterIndexed { i, _ -> i != safeIdx }.shuffled())
+            } else {
+                videos.shuffled()
+            }
+        } else {
+            videos
+        }
+        val targetIndex = if (shuffle) 0 else startIndex.coerceIn(ordered.indices)
+        _uiState.update {
+            it.copy(
+                queueTitle = title.ifBlank { "Playlist" },
+                queueVideos = ordered,
+                queueIndex = targetIndex
+            )
+        }
+        playVideo(
+            video = ordered[targetIndex],
+            audioOnly = audioOnly,
+            expand = true,
+            keepQueue = true
+        )
+    }
+
+    fun playQueueIndex(index: Int) {
+        val state = _uiState.value
+        val target = state.queueVideos.getOrNull(index) ?: return
+        _uiState.update { it.copy(queueIndex = index) }
+        playVideo(
+            video = target,
+            audioOnly = state.audioOnlyMode,
+            expand = state.isExpanded,
+            keepQueue = true
+        )
+    }
+
+    fun playNext() {
+        val state = _uiState.value
+        if (state.hasNextInQueue) {
+            playQueueIndex(state.queueIndex + 1)
+        } else {
+            val nextRel = state.relatedVideos.firstOrNull()
+                ?: state.streamDetails?.relatedVideos?.firstOrNull()
+            if (nextRel != null) {
+                playVideo(nextRel, audioOnly = state.audioOnlyMode, expand = state.isExpanded, keepQueue = false)
+            }
+        }
+    }
+
+    fun playPrevious() {
+        val state = _uiState.value
+        if (exoPlayer.currentPosition > 4_000L) {
+            seekTo(0L)
+        } else if (state.hasPreviousInQueue) {
+            playQueueIndex(state.queueIndex - 1)
+        } else {
+            seekTo(0L)
+        }
+    }
+
+    fun enqueueNext(video: VideoItem) {
+        val state = _uiState.value
+        if (state.currentVideo == null) {
+            playVideo(video)
+            return
+        }
+        val baseQueue = if (state.queueVideos.isEmpty()) {
+            listOf(state.currentVideo)
+        } else {
+            state.queueVideos
+        }
+        val currentIdx = if (state.queueIndex in baseQueue.indices) state.queueIndex else 0
+        val mutable = baseQueue.toMutableList()
+        val insertAt = (currentIdx + 1).coerceAtMost(mutable.size)
+        mutable.add(insertAt, video)
+        _uiState.update {
+            it.copy(
+                queueTitle = it.queueTitle ?: "Queue",
+                queueVideos = mutable,
+                queueIndex = currentIdx
+            )
+        }
+    }
+
+    fun clearQueue() {
+        _uiState.update {
+            it.copy(queueTitle = null, queueVideos = emptyList(), queueIndex = -1)
+        }
+    }
+
+    fun playVideo(
+        video: VideoItem,
+        audioOnly: Boolean = false,
+        expand: Boolean = true,
+        keepQueue: Boolean = false
+    ) {
         loadJob?.cancel()
         commentsJob?.cancel()
+        // Immediately stop any previous MediaSource so stale errors never trigger WebPlayer fallback on the new video
+        exoPlayer.playWhenReady = false
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
         commentToolkit = null
         autoRefreshedVideoId = null
         familyVideoId = video.id
         familyAttempts = 0
         sponsorBlockHandler.clear()
         _positionMs.value = 0L
-        _uiState.update {
-            it.copy(
+        _uiState.update { prev ->
+            val updatedQueueIndex = if (keepQueue && prev.queueVideos.isNotEmpty()) {
+                val idx = prev.queueVideos.getOrNull(prev.queueIndex)?.takeIf { it.id == video.id }?.let { prev.queueIndex }
+                    ?: prev.queueVideos.indexOfFirst { it.id == video.id }
+                if (idx >= 0) idx else prev.queueIndex
+            } else -1
+            prev.copy(
                 currentVideo = video,
                 streamDetails = null,
                 relatedVideos = emptyList(),
+                relatedLoading = true,
+                queueTitle = if (keepQueue) prev.queueTitle else null,
+                queueVideos = if (keepQueue) prev.queueVideos else emptyList(),
+                queueIndex = updatedQueueIndex,
                 relatedLikes = emptyMap(),
                 selectedQuality = null,
                 audioOnlyMode = audioOnly,
@@ -418,6 +591,8 @@ class PlayerController(
                 lastSkippedCategory = null,
                 isOfflinePlayback = false,
                 isLoading = true,
+                isBuffering = false,
+                isPlaying = false,
                 isExpanded = expand,
                 errorMessage = null,
                 durationMs = (video.durationSeconds.coerceAtLeast(0L)) * 1000L
@@ -425,13 +600,11 @@ class PlayerController(
         }
 
         loadJob = scope.launch {
-            // Record in local watch history unless Incognito is active
             launch(Dispatchers.IO) {
                 libraryRepository.recordWatch(video, incognitoMode = currentSettings.incognitoMode)
             }
 
-            // Fetch SponsorBlock segments in parallel
-            if (currentSettings.sponsorBlockEnabled) {
+            if (currentSettings.sponsorBlockEnabled && !video.isLive) {
                 launch(Dispatchers.IO) {
                     val segs = sponsorBlockClient.getSegments(video.id, currentSettings.sponsorBlockCategories)
                     sponsorBlockHandler.setSegments(segs, currentSettings.sponsorBlockCategories)
@@ -439,7 +612,6 @@ class PlayerController(
                 }
             }
 
-            // Fetch Return YouTube Dislike in parallel
             if (currentSettings.showDislikes) {
                 launch(Dispatchers.IO) {
                     val ryd = dislikeClient.getDislikes(video.id)
@@ -454,23 +626,39 @@ class PlayerController(
                 }
             }
 
+            // Start fetching WatchNext recommendations IN PARALLEL with stream extraction so Up Next renders fast too!
+            launch(Dispatchers.IO) {
+                ensureRelatedVideosLoaded(video, emptyList())
+            }
+
             val result = extractorService.getVideoDetails(video.id)
             result.onSuccess { details ->
+                val mergedVideo = details.video.copy(
+                    channelAvatarUrl = details.video.channelAvatarUrl ?: _uiState.value.currentVideo?.channelAvatarUrl
+                )
+                val mergedDetails = details.copy(video = mergedVideo)
                 _uiState.update {
                     it.copy(
-                        currentVideo = details.video,
-                        streamDetails = details,
+                        currentVideo = mergedVideo,
+                        streamDetails = mergedDetails,
                         relatedVideos = details.relatedVideos.ifEmpty { it.relatedVideos },
                         isLoading = false,
                         errorMessage = null
                     )
                 }
                 launch(Dispatchers.IO) {
-                    libraryRepository.recordWatch(details.video, incognitoMode = currentSettings.incognitoMode)
+                    libraryRepository.recordWatch(mergedVideo, incognitoMode = currentSettings.incognitoMode)
                 }
-                startBestStream(details, audioOnly = audioOnly, seekPositionMs = 0L)
-                launch(Dispatchers.IO) {
-                    ensureRelatedVideosLoaded(details.video, details.relatedVideos)
+                startBestStream(mergedDetails, audioOnly = audioOnly, seekPositionMs = 0L)
+                // Prefetch the next track in active playlist queue in the background for zero-wait transitions
+                val nextQueueItem = _uiState.value.let { st ->
+                    if (st.hasNextInQueue) st.queueVideos.getOrNull(st.queueIndex + 1) else null
+                }
+                if (nextQueueItem != null) {
+                    launch(Dispatchers.IO) {
+                        delay(2500L)
+                        runCatching { extractorService.prefetchVideo(nextQueueItem.id) }
+                    }
                 }
             }.onFailure { err ->
                 if (onRotateNetworkFamily != null && familyAttempts < 1) {
@@ -489,10 +677,6 @@ class PlayerController(
                         isLoading = false,
                         errorMessage = err.localizedMessage ?: "Failed to extract video"
                     )
-                }
-                // Even if direct stream extraction fails and WebPlayer fallback activates, always load Related Videos!
-                launch(Dispatchers.IO) {
-                    ensureRelatedVideosLoaded(video, emptyList())
                 }
             }
         }
@@ -819,7 +1003,7 @@ class PlayerController(
             if (audio != null) {
                 val audioSource = YouTubePlaybackHttp.createStreamMediaSource(
                     option = audio,
-                    mediaItem = MediaItem.fromUri(audio.url),
+                    mediaItem = buildMediaItem(Uri.parse(audio.url), details.video),
                     dashDataSourceFactory = dashDataSourceFactory,
                     progressiveDataSourceFactory = okHttpDataSourceFactory
                 )

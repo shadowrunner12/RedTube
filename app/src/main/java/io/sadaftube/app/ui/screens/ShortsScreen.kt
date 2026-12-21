@@ -178,7 +178,7 @@ fun ShortsScreen(
     ) {
         when {
             isLoadingFeed -> {
-                CircularProgressIndicator(color = Color.White, modifier = Modifier.align(Alignment.Center))
+                io.sadaftube.app.ui.components.ShortsScreenSkeleton()
             }
             feedError != null && shorts.isEmpty() -> {
                 ExtractorErrorState(

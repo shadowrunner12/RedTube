@@ -28,6 +28,16 @@ data class ChannelItem(
     val description: String = ""
 )
 
+data class PlaylistSummary(
+    val id: String,
+    val title: String,
+    val url: String,
+    val thumbnailUrl: String,
+    val uploaderName: String = "",
+    val uploaderUrl: String = "",
+    val streamCount: Long = -1L
+)
+
 data class StreamOption(
     val id: String,
     val label: String,
@@ -99,7 +109,7 @@ enum class ThemeMode {
 
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val dynamicColor: Boolean = true,
+    val dynamicColor: Boolean = false,
     val languageTag: String = "", // "" = system default, "en", "fa"
     val showShorts: Boolean = true,
     val showMusicMode: Boolean = true,

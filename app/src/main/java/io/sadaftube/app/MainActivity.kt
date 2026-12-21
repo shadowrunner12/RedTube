@@ -22,6 +22,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,22 +31,35 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Subscriptions
+import androidx.compose.material.icons.outlined.Whatshot
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Subscriptions
 import androidx.compose.material.icons.rounded.VideoFile
-import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Whatshot
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -55,10 +69,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.os.LocaleListCompat
@@ -73,6 +90,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import coil3.compose.AsyncImage
 import com.google.common.util.concurrent.ListenableFuture
 import io.sadaftube.app.domain.model.AppSettings
 import io.sadaftube.app.domain.model.VideoItem
@@ -84,6 +102,7 @@ import io.sadaftube.app.ui.screens.DownloadsTabContent
 import io.sadaftube.app.ui.screens.GoogleSignInScreen
 import io.sadaftube.app.ui.screens.HomeScreen
 import io.sadaftube.app.ui.screens.LibraryScreen
+import io.sadaftube.app.ui.screens.PlaylistScreen
 import io.sadaftube.app.ui.screens.SearchScreen
 import io.sadaftube.app.ui.screens.SettingsScreen
 import io.sadaftube.app.ui.screens.ShortsScreen
@@ -101,13 +120,16 @@ private object Routes {
     const val SETTINGS = "settings"
     const val SIGN_IN = "sign_in"
     const val CHANNEL = "channel/{channelId}"
+    const val PLAYLIST = "playlist/{playlistId}"
     fun channelRoute(channelId: String) = "channel/${Uri.encode(channelId)}"
+    fun playlistRoute(playlistId: String) = "playlist/${Uri.encode(playlistId)}"
 }
 
 private data class BottomNavTab(
     val route: String,
     val labelRes: Int,
-    val icon: ImageVector
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
 )
 
 class MainActivity : AppCompatActivity() {
@@ -117,6 +139,7 @@ class MainActivity : AppCompatActivity() {
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private val inPipState = mutableStateOf(false)
+    private val pendingPlaylistDeepLinkState = mutableStateOf<String?>(null)
 
     @OptIn(UnstableApi::class)
     override fun onStart() {
@@ -140,6 +163,7 @@ class MainActivity : AppCompatActivity() {
             val settings by appContainer.settingsRepository.settingsFlow.collectAsState(initial = AppSettings())
             val playerState by appContainer.playerController.uiState.collectAsState()
             val isInPip by inPipState
+            val pendingPlaylistId by pendingPlaylistDeepLinkState
 
             LaunchedEffect(settings) {
                 appContainer.isIncognitoActive = settings.incognitoMode
@@ -160,22 +184,24 @@ class MainActivity : AppCompatActivity() {
                     baseDensity.density, baseDensity.fontScale * settings.textScale
                 )
             ) {
-            SadafTubeTheme(
-                themeMode = settings.themeMode,
-                dynamicColor = settings.dynamicColor
-            ) {
-                if (isInPip) {
-                    PipVideoSurface(exoPlayer = appContainer.playerController.exoPlayer)
-                } else {
-                    SadafTubeRoot(
-                        container = appContainer,
-                        settings = settings,
-                        playerState = playerState,
-                        onApplyLanguage = { tag -> applyLanguage(tag) },
-                        onEnterPip = { enterPipIfPossible() }
-                    )
+                SadafTubeTheme(
+                    themeMode = settings.themeMode,
+                    dynamicColor = settings.dynamicColor
+                ) {
+                    if (isInPip) {
+                        PipVideoSurface(exoPlayer = appContainer.playerController.exoPlayer)
+                    } else {
+                        SadafTubeRoot(
+                            container = appContainer,
+                            settings = settings,
+                            playerState = playerState,
+                            pendingPlaylistDeepLink = pendingPlaylistId,
+                            onConsumePlaylistDeepLink = { pendingPlaylistDeepLinkState.value = null },
+                            onApplyLanguage = { tag -> applyLanguage(tag) },
+                            onEnterPip = { enterPipIfPossible() }
+                        )
+                    }
                 }
-            }
             }
         }
     }
@@ -209,15 +235,22 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleDeepLink(intent: Intent?) {
         val data = intent?.dataString ?: return
-        val videoId = appContainer.extractorService.extractVideoId(data) ?: return
-        appContainer.playerController.playVideo(
-            VideoItem(
-                id = videoId,
-                title = "",
-                channelName = "",
-                thumbnailUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+        val videoId = appContainer.extractorService.extractVideoId(data)
+        if (videoId != null) {
+            appContainer.playerController.playVideo(
+                VideoItem(
+                    id = videoId,
+                    title = "",
+                    channelName = "",
+                    thumbnailUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+                )
             )
-        )
+            return
+        }
+        val playlistId = appContainer.extractorService.extractPlaylistId(data)
+        if (playlistId != null) {
+            pendingPlaylistDeepLinkState.value = playlistId
+        }
     }
 
     private fun applyLanguage(tag: String) {
@@ -253,6 +286,8 @@ private fun SadafTubeRoot(
     container: AppContainer,
     settings: AppSettings,
     playerState: io.sadaftube.app.player.PlayerUiState,
+    pendingPlaylistDeepLink: String? = null,
+    onConsumePlaylistDeepLink: () -> Unit = {},
     onApplyLanguage: (String) -> Unit,
     onEnterPip: () -> Unit
 ) {
@@ -263,6 +298,16 @@ private fun SadafTubeRoot(
     val currentRoute = backStackEntry?.destination?.route
     val session by container.sessionStore.session.collectAsState()
     val savedSession by container.sessionStore.savedSession.collectAsState()
+    val recentSearches by container.settingsRepository.recentSearchesFlow.collectAsState(initial = emptyList())
+    val localPlaylists by container.libraryRepository.observePlaylists().collectAsState(initial = emptyList())
+
+    LaunchedEffect(pendingPlaylistDeepLink) {
+        if (!pendingPlaylistDeepLink.isNullOrBlank()) {
+            container.playerController.minimizePlayer()
+            navController.navigate(Routes.playlistRoute(pendingPlaylistDeepLink))
+            onConsumePlaylistDeepLink()
+        }
+    }
 
     val signInOrRestoreSaved: () -> Unit = {
         if (savedSession != null) {
@@ -287,14 +332,32 @@ private fun SadafTubeRoot(
     }
 
     var downloadTarget by remember { mutableStateOf<VideoItem?>(null) }
+    var saveToPlaylistTarget by remember { mutableStateOf<VideoItem?>(null) }
+    var createPlaylistForVideo by remember { mutableStateOf<VideoItem?>(null) }
+    var newPlaylistTitle by remember { mutableStateOf("") }
+
+    val enqueueVideoNext: (VideoItem) -> Unit = { video ->
+        container.playerController.enqueueNext(video)
+        Toast.makeText(context, context.getString(R.string.added_to_queue), Toast.LENGTH_SHORT).show()
+    }
+    val playVideoAudioOnly: (VideoItem) -> Unit = { video ->
+        container.playerController.playVideo(video, audioOnly = true)
+    }
 
     val tabs = buildList {
-        add(BottomNavTab(Routes.HOME, R.string.nav_home, Icons.Rounded.Home))
+        add(BottomNavTab(Routes.HOME, R.string.nav_home, Icons.Rounded.Home, Icons.Outlined.Home))
         if (settings.showShorts) {
-            add(BottomNavTab(Routes.SHORTS, R.string.nav_shorts, Icons.Rounded.Whatshot))
+            add(BottomNavTab(Routes.SHORTS, R.string.nav_shorts, Icons.Rounded.Whatshot, Icons.Outlined.Whatshot))
         }
-        add(BottomNavTab(Routes.SUBSCRIPTIONS, R.string.nav_subscriptions, Icons.Rounded.Subscriptions))
-        add(BottomNavTab(Routes.LIBRARY, R.string.nav_library, Icons.Rounded.VideoLibrary))
+        add(
+            BottomNavTab(
+                Routes.SUBSCRIPTIONS,
+                R.string.nav_subscriptions,
+                Icons.Rounded.Subscriptions,
+                Icons.Outlined.Subscriptions
+            )
+        )
+        add(BottomNavTab(Routes.LIBRARY, R.string.nav_you, Icons.Rounded.Person, Icons.Outlined.Person))
     }
 
     val showBottomBar = currentRoute in setOf(Routes.HOME, Routes.SHORTS, Routes.SUBSCRIPTIONS, Routes.LIBRARY)
@@ -322,11 +385,12 @@ private fun SadafTubeRoot(
                             positionMsFlow = container.playerController.positionMs,
                             onExpand = { container.playerController.expandPlayer() },
                             onTogglePlayPause = { container.playerController.togglePlayPause() },
+                            onNext = { container.playerController.playNext() },
                             onClose = { container.playerController.closePlayer() }
                         )
                     }
                     if (showBottomBar) {
-                        androidx.compose.material3.HorizontalDivider(
+                        HorizontalDivider(
                             thickness = 0.5.dp,
                             color = MaterialTheme.colorScheme.outlineVariant
                         )
@@ -347,15 +411,43 @@ private fun SadafTubeRoot(
                                             restoreState = true
                                         }
                                     },
-                                    icon = { Icon(tab.icon, contentDescription = stringResource(tab.labelRes)) },
+                                    icon = {
+                                        val userAvatar = session?.accountAvatarUrl
+                                        if (tab.route == Routes.LIBRARY && isSignedIn && !userAvatar.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = userAvatar,
+                                                contentDescription = stringResource(tab.labelRes),
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(24.dp)
+                                                    .clip(CircleShape)
+                                                    .then(
+                                                        if (selected) {
+                                                            Modifier.border(
+                                                                1.5.dp,
+                                                                MaterialTheme.colorScheme.onBackground,
+                                                                CircleShape
+                                                            )
+                                                        } else Modifier
+                                                    )
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = stringResource(tab.labelRes)
+                                            )
+                                        }
+                                    },
                                     label = {
                                         Text(
                                             text = stringResource(tab.labelRes),
-                                            style = MaterialTheme.typography.labelSmall,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                            ),
                                             maxLines = 1
                                         )
                                     },
-                                    colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                                    colors = NavigationBarItemDefaults.colors(
                                         selectedIconColor = MaterialTheme.colorScheme.onBackground,
                                         selectedTextColor = MaterialTheme.colorScheme.onBackground,
                                         unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -396,8 +488,14 @@ private fun SadafTubeRoot(
                                 audioOnly = settings.musicModeActive
                             )
                         },
+                        onPlayAudioOnly = playVideoAudioOnly,
+                        onPlayNext = enqueueVideoNext,
+                        onDownloadVideo = { downloadTarget = it },
+                        onSaveToPlaylist = { saveToPlaylistTarget = it },
+                        onPlaylistClick = { plId -> navController.navigate(Routes.playlistRoute(plId)) },
                         onChannelClick = { chId -> navController.navigate(Routes.channelRoute(chId)) },
                         accountFeedLoader = { container.accountClient.getHomeFeed() },
+                        accountAvatarUrl = if (isSignedIn) session?.accountAvatarUrl else null,
                         isSignedIn = isSignedIn
                     )
                 }
@@ -421,6 +519,11 @@ private fun SadafTubeRoot(
                         onVideoClick = { video ->
                             container.playerController.playVideo(video, audioOnly = settings.musicModeActive)
                         },
+                        onOpenSearch = { navController.navigate(Routes.SEARCH) },
+                        onPlayNext = enqueueVideoNext,
+                        onPlayAudioOnly = playVideoAudioOnly,
+                        onDownloadVideo = { downloadTarget = it },
+                        onSaveToPlaylist = { saveToPlaylistTarget = it },
                         isSignedIn = isSignedIn,
                         accountSubsLoader = { container.accountClient.getSubscriptionsFeed() }
                     )
@@ -431,6 +534,25 @@ private fun SadafTubeRoot(
                         onVideoClick = { video ->
                             container.playerController.playVideo(video, audioOnly = settings.musicModeActive)
                         },
+                        onPlayPlaylist = { title, videos, startIndex, shuffle ->
+                            container.playerController.playPlaylist(
+                                title = title,
+                                videos = videos,
+                                startIndex = startIndex,
+                                shuffle = shuffle,
+                                audioOnly = settings.musicModeActive
+                            )
+                        },
+                        onOpenSearch = { navController.navigate(Routes.SEARCH) },
+                        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                        onSignInClick = signInOrRestoreSaved,
+                        incognitoMode = settings.incognitoMode,
+                        onToggleIncognito = { enabled ->
+                            scope.launch { container.settingsRepository.setIncognitoMode(enabled) }
+                        },
+                        accountName = session?.accountName,
+                        accountHandle = session?.accountHandle,
+                        accountAvatarUrl = session?.accountAvatarUrl,
                         downloadsContent = {
                             DownloadsTabContent(
                                 libraryRepository = container.libraryRepository,
@@ -448,11 +570,26 @@ private fun SadafTubeRoot(
                     SearchScreen(
                         extractorService = container.extractorService,
                         musicMode = settings.musicModeActive,
+                        recentSearches = recentSearches,
+                        onRecordSearch = { q ->
+                            scope.launch {
+                                container.settingsRepository.recordSearchQuery(q, settings.incognitoMode)
+                            }
+                        },
+                        onRemoveSearch = { q ->
+                            scope.launch { container.settingsRepository.removeSearchQuery(q) }
+                        },
                         onBack = { navController.popBackStack() },
                         onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                         onVideoClick = { video ->
                             container.playerController.playVideo(video, audioOnly = settings.musicModeActive)
-                        }
+                        },
+                        onChannelClick = { chId -> navController.navigate(Routes.channelRoute(chId)) },
+                        onPlaylistClick = { plId -> navController.navigate(Routes.playlistRoute(plId)) },
+                        onPlayNext = enqueueVideoNext,
+                        onPlayAudioOnly = playVideoAudioOnly,
+                        onDownloadVideo = { downloadTarget = it },
+                        onSaveToPlaylist = { saveToPlaylistTarget = it }
                     )
                 }
                 composable(
@@ -468,6 +605,34 @@ private fun SadafTubeRoot(
                         onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                         onVideoClick = { video ->
                             container.playerController.playVideo(video, audioOnly = settings.musicModeActive)
+                        },
+                        onPlaylistClick = { plId -> navController.navigate(Routes.playlistRoute(plId)) },
+                        onPlayNext = enqueueVideoNext,
+                        onPlayAudioOnly = playVideoAudioOnly,
+                        onDownloadVideo = { downloadTarget = it },
+                        onSaveToPlaylist = { saveToPlaylistTarget = it }
+                    )
+                }
+                composable(
+                    route = Routes.PLAYLIST,
+                    arguments = listOf(navArgument("playlistId") { type = NavType.StringType })
+                ) { entry ->
+                    val plId = Uri.decode(entry.arguments?.getString("playlistId").orEmpty())
+                    PlaylistScreen(
+                        playlistIdOrUrl = plId,
+                        extractorService = container.extractorService,
+                        libraryRepository = container.libraryRepository,
+                        onBack = { navController.popBackStack() },
+                        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                        onChannelClick = { chId -> navController.navigate(Routes.channelRoute(chId)) },
+                        onPlayPlaylist = { title, videos, startIndex, shuffle ->
+                            container.playerController.playPlaylist(
+                                title = title,
+                                videos = videos,
+                                startIndex = startIndex,
+                                shuffle = shuffle,
+                                audioOnly = settings.musicModeActive
+                            )
                         }
                     )
                 }
@@ -566,6 +731,13 @@ private fun SadafTubeRoot(
                 onPlayRelated = { related ->
                     container.playerController.playVideo(related, audioOnly = settings.musicModeActive)
                 },
+                onPlayNextInQueue = enqueueVideoNext,
+                onPlayAudioOnlyRelated = playVideoAudioOnly,
+                onSaveRelatedToPlaylist = { saveToPlaylistTarget = it },
+                onPlayQueueIndex = { idx -> container.playerController.playQueueIndex(idx) },
+                onNextTrack = { container.playerController.playNext() },
+                onPreviousTrack = { container.playerController.playPrevious() },
+                onClearQueue = { container.playerController.clearQueue() },
                 onRetry = { container.playerController.retryCurrent() },
                 onOpenSettings = {
                     container.playerController.minimizePlayer()
@@ -600,6 +772,84 @@ private fun SadafTubeRoot(
                 onClearPostResult = { container.playerController.clearCommentPostResult() }
             )
         }
+    }
+
+    saveToPlaylistTarget?.let { targetVideo ->
+        ModalBottomSheet(onDismissRequest = { saveToPlaylistTarget = null }) {
+            Text(
+                text = stringResource(R.string.add_to_playlist),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.create_playlist)) },
+                leadingContent = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                modifier = Modifier.clickable {
+                    saveToPlaylistTarget = null
+                    createPlaylistForVideo = targetVideo
+                }
+            )
+            localPlaylists.forEach { pl ->
+                ListItem(
+                    headlineContent = { Text(BidiUtils.isolate(pl.name)) },
+                    leadingContent = { Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, contentDescription = null) },
+                    modifier = Modifier.clickable {
+                        scope.launch {
+                            container.libraryRepository.addToPlaylist(pl.id, targetVideo)
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.added_to_playlist, pl.name),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        saveToPlaylistTarget = null
+                    }
+                )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+
+    createPlaylistForVideo?.let { targetVideo ->
+        AlertDialog(
+            onDismissRequest = { createPlaylistForVideo = null },
+            title = { Text(stringResource(R.string.create_playlist)) },
+            text = {
+                OutlinedTextField(
+                    value = newPlaylistTitle,
+                    onValueChange = { newPlaylistTitle = it },
+                    placeholder = { Text(stringResource(R.string.playlist_name_hint)) },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val trimmed = newPlaylistTitle.trim()
+                        if (trimmed.isNotEmpty()) {
+                            scope.launch {
+                                val id = container.libraryRepository.createPlaylist(trimmed)
+                                container.libraryRepository.addToPlaylist(id, targetVideo)
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.added_to_playlist, trimmed),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                            newPlaylistTitle = ""
+                            createPlaylistForVideo = null
+                        }
+                    }
+                ) {
+                    Text(stringResource(R.string.save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { createPlaylistForVideo = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
     }
 
     downloadTarget?.let { video ->

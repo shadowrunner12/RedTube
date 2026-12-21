@@ -39,6 +39,40 @@ class SettingsRepository(private val context: Context) {
         val SAVE_ACCOUNT_QUICK_SIGN_IN = booleanPreferencesKey("save_account_quick_sign_in")
         val INCOGNITO_MODE = booleanPreferencesKey("incognito_mode")
         val MUSIC_MODE_ACTIVE = booleanPreferencesKey("music_mode_active")
+        val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
+    }
+
+    val recentSearchesFlow: Flow<List<String>> = context.settingsDataStore.data.map { prefs ->
+        prefs[Keys.RECENT_SEARCHES]
+            ?.split("\n")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+    }
+
+    suspend fun recordSearchQuery(query: String, incognito: Boolean) {
+        if (incognito) return
+        val clean = query.trim().replace("\n", " ")
+        if (clean.isEmpty()) return
+        context.settingsDataStore.edit { prefs ->
+            val existing = prefs[Keys.RECENT_SEARCHES]
+                ?.split("\n")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() && !it.equals(clean, ignoreCase = true) }
+                .orEmpty()
+            prefs[Keys.RECENT_SEARCHES] = (listOf(clean) + existing).take(15).joinToString("\n")
+        }
+    }
+
+    suspend fun removeSearchQuery(query: String) {
+        context.settingsDataStore.edit { prefs ->
+            val filtered = prefs[Keys.RECENT_SEARCHES]
+                ?.split("\n")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() && !it.equals(query, ignoreCase = true) }
+                .orEmpty()
+            prefs[Keys.RECENT_SEARCHES] = filtered.joinToString("\n")
+        }
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -46,7 +80,7 @@ class SettingsRepository(private val context: Context) {
         val theme = runCatching { ThemeMode.valueOf(themeName) }.getOrDefault(ThemeMode.SYSTEM)
         AppSettings(
             themeMode = theme,
-            dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: true,
+            dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: false,
             languageTag = prefs[Keys.LANGUAGE_TAG] ?: "",
             showShorts = prefs[Keys.SHOW_SHORTS] ?: true,
             showMusicMode = prefs[Keys.SHOW_MUSIC_MODE] ?: true,

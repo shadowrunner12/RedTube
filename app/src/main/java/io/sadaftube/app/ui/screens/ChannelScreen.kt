@@ -7,30 +7,24 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -45,9 +39,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -55,10 +49,13 @@ import io.sadaftube.app.R
 import io.sadaftube.app.data.extractor.ChannelDetails
 import io.sadaftube.app.data.extractor.YouTubeExtractorService
 import io.sadaftube.app.data.repository.LibraryRepository
+import io.sadaftube.app.domain.model.PlaylistSummary
 import io.sadaftube.app.domain.model.VideoItem
+import io.sadaftube.app.ui.components.ChannelAvatarCircle
+import io.sadaftube.app.ui.components.ChannelScreenSkeleton
 import io.sadaftube.app.ui.components.ExtractorErrorState
+import io.sadaftube.app.ui.components.PlaylistCard
 import io.sadaftube.app.ui.components.VideoCard
-import io.sadaftube.app.ui.theme.BidiTitleText
 import io.sadaftube.app.ui.theme.BidiUtils
 import kotlinx.coroutines.launch
 
@@ -71,6 +68,11 @@ fun ChannelScreen(
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
     onVideoClick: (VideoItem) -> Unit,
+    onPlaylistClick: (String) -> Unit = {},
+    onPlayNext: ((VideoItem) -> Unit)? = null,
+    onPlayAudioOnly: ((VideoItem) -> Unit)? = null,
+    onDownloadVideo: ((VideoItem) -> Unit)? = null,
+    onSaveToPlaylist: ((VideoItem) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var details by remember { mutableStateOf<ChannelDetails?>(null) }
@@ -118,9 +120,7 @@ fun ChannelScreen(
     ) { innerPadding ->
         when {
             isLoading -> {
-                Box(modifier = Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
+                ChannelScreenSkeleton(modifier = Modifier.padding(innerPadding))
             }
             errorMessage != null || details == null -> {
                 Box(modifier = Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
@@ -154,31 +154,25 @@ fun ChannelScreen(
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(110.dp)
+                                        .height(104.dp)
                                         .background(MaterialTheme.colorScheme.surfaceVariant)
                                 )
                             }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(16.dp),
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (!ch.avatarUrl.isNullOrBlank()) {
-                                    AsyncImage(
-                                        model = ch.avatarUrl,
-                                        contentDescription = ch.name,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(64.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    )
-                                    Spacer(modifier = Modifier.width(14.dp))
-                                }
+                                ChannelAvatarCircle(
+                                    avatarUrl = ch.avatarUrl,
+                                    channelName = ch.name,
+                                    sizeDp = 72
+                                )
+                                Spacer(modifier = Modifier.width(14.dp))
                                 Column(
                                     modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     Text(
                                         text = BidiUtils.isolate(ch.name),
@@ -196,24 +190,57 @@ fun ChannelScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                if (isSubscribed) {
-                                    OutlinedButton(onClick = {
-                                        scope.launch { libraryRepository.unsubscribe(ch.id) }
-                                    }) {
-                                        Text(stringResource(R.string.subscribed))
-                                    }
-                                } else {
-                                    Button(onClick = {
-                                        scope.launch { libraryRepository.subscribe(ch) }
-                                    }) {
-                                        Text(stringResource(R.string.subscribe))
+                                    if (ch.description.isNotBlank()) {
+                                        Text(
+                                            text = BidiUtils.isolate(ch.description),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }
+
+                            // Full-width YouTube-style high-contrast Subscribe pill
+                            Surface(
+                                onClick = {
+                                    scope.launch {
+                                        if (isSubscribed) libraryRepository.unsubscribe(ch.id)
+                                        else libraryRepository.subscribe(ch)
+                                    }
+                                },
+                                shape = CircleShape,
+                                color = if (isSubscribed) {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                } else {
+                                    MaterialTheme.colorScheme.onBackground
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(if (isSubscribed) R.string.subscribed else R.string.subscribe),
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isSubscribed) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.background
+                                        }
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
                             ScrollableTabRow(
                                 selectedTabIndex = selectedTab,
+                                containerColor = MaterialTheme.colorScheme.background,
+                                contentColor = MaterialTheme.colorScheme.onBackground,
                                 edgePadding = 12.dp
                             ) {
                                 tabTitles.forEachIndexed { idx, label ->
@@ -224,7 +251,7 @@ fun ChannelScreen(
                                     )
                                 }
                             }
-                            HorizontalDivider()
+                            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
                         }
                     }
 
@@ -234,7 +261,14 @@ fun ChannelScreen(
                                 item(key = "empty_videos") { EmptyTabMessage() }
                             } else {
                                 items(d.videos, key = { "v_${it.id}" }) { video ->
-                                    VideoCard(video = video, onClick = { onVideoClick(video) })
+                                    VideoCard(
+                                        video = video,
+                                        onClick = { onVideoClick(video) },
+                                        onPlayNext = onPlayNext,
+                                        onPlayAudioOnly = onPlayAudioOnly,
+                                        onDownloadClick = onDownloadVideo,
+                                        onSaveToPlaylistClick = onSaveToPlaylist
+                                    )
                                 }
                             }
                         }
@@ -243,7 +277,14 @@ fun ChannelScreen(
                                 item(key = "empty_shorts") { EmptyTabMessage() }
                             } else {
                                 items(d.shorts, key = { "s_${it.id}" }) { video ->
-                                    VideoCard(video = video, onClick = { onVideoClick(video) })
+                                    VideoCard(
+                                        video = video,
+                                        onClick = { onVideoClick(video) },
+                                        onPlayNext = onPlayNext,
+                                        onPlayAudioOnly = onPlayAudioOnly,
+                                        onDownloadClick = onDownloadVideo,
+                                        onSaveToPlaylistClick = onSaveToPlaylist
+                                    )
                                 }
                             }
                         }
@@ -252,7 +293,13 @@ fun ChannelScreen(
                                 item(key = "empty_live") { EmptyTabMessage() }
                             } else {
                                 items(d.livestreams, key = { "l_${it.id}" }) { video ->
-                                    VideoCard(video = video, onClick = { onVideoClick(video) })
+                                    VideoCard(
+                                        video = video,
+                                        onClick = { onVideoClick(video) },
+                                        onPlayNext = onPlayNext,
+                                        onPlayAudioOnly = onPlayAudioOnly,
+                                        onSaveToPlaylistClick = onSaveToPlaylist
+                                    )
                                 }
                             }
                         }
@@ -261,48 +308,20 @@ fun ChannelScreen(
                                 item(key = "empty_playlists") { EmptyTabMessage() }
                             } else {
                                 items(d.playlists, key = { "p_${it.id}" }) { pl ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .width(136.dp)
-                                                .aspectRatio(16f / 9f)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(MaterialTheme.colorScheme.surfaceVariant),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            if (pl.thumbnailUrl.isNotBlank()) {
-                                                AsyncImage(
-                                                    model = pl.thumbnailUrl,
-                                                    contentDescription = pl.title,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            } else {
-                                                Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, contentDescription = null)
-                                            }
+                                    PlaylistCard(
+                                        playlist = PlaylistSummary(
+                                            id = pl.id,
+                                            title = pl.title,
+                                            url = pl.url,
+                                            thumbnailUrl = pl.thumbnailUrl,
+                                            uploaderName = ch.name,
+                                            streamCount = pl.streamCount
+                                        ),
+                                        onClick = {
+                                            val target = pl.url.ifBlank { pl.id }
+                                            if (target.isNotBlank()) onPlaylistClick(target)
                                         }
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            BidiTitleText(
-                                                text = pl.title,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                maxLines = 2
-                                            )
-                                            if (pl.streamCount >= 0) {
-                                                Spacer(modifier = Modifier.height(2.dp))
-                                                Text(
-                                                    text = "${pl.streamCount} ${stringResource(R.string.channel_videos)}",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                    }
+                                    )
                                 }
                             }
                         }

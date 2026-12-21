@@ -190,4 +190,32 @@
     <string name="collapse_comments">Collapse</string>
     <string name="open_youtube_links_title">Open YouTube links by default</string>
     <string name="open_youtube_links_desc">Tap to choose youtube.com and youtu.be in Android Open by default settings</string>
+
+    <!-- YouTube UI, Categories, Live Streams & Playlists -->
+    <string name="nav_you">You</string>
+    <string name="cat_all">All</string>
+    <string name="cat_live">Live</string>
+    <string name="cat_gaming">Gaming</string>
+    <string name="cat_news">News</string>
+    <string name="cat_tech">Technology</string>
+    <string name="cat_podcasts">Podcasts</string>
+    <string name="cat_science">Science</string>
+    <string name="cat_sports">Sports</string>
+    <string name="cat_movies">Movies</string>
+    <string name="filter_channels">Channels</string>
+    <string name="watching_live_format">%1$s watching</string>
+    <string name="videos_count_format">%1$s videos</string>
+    <string name="view_full_playlist">View full playlist</string>
+    <string name="play_all">Play all</string>
+    <string name="shuffle">Shuffle</string>
+    <string name="save_playlist">Save playlist</string>
+    <string name="playlist_saved">Playlist saved to Library</string>
+    <string name="play_next_in_queue">Play next in queue</string>
+    <string name="added_to_queue">Added to queue</string>
+    <string name="queue_label">Queue</string>
+    <string name="next_track">Next</string>
+    <string name="previous_track">Previous</string>
+    <string name="view_all">View all</string>
+    <string name="go_to_channel">Go to channel</string>
+    <string name="more_options">More options</string>
 </resources>
