@@ -22,11 +22,41 @@ jobs:
         id: check
         run: |
           CURRENT=$(grep 'newpipeExtractor =' gradle/libs.versions.toml | sed 's/.*"\(.*\)".*/\1/')
+          PROJECT_KT=$(grep '^kotlin =' gradle/libs.versions.toml | sed 's/.*"\(.*\)".*/\1/')
           LATEST=$(curl -s https://api.github.com/repos/TeamNewPipe/NewPipeExtractor/releases/latest | jq -r '.tag_name')
           echo "current=$CURRENT" >> "$GITHUB_OUTPUT"
           echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
+          echo "project_kotlin=$PROJECT_KT" >> "$GITHUB_OUTPUT"
           if [ "$LATEST" != "null" ] && [ -n "$LATEST" ] && [ "$LATEST" != "$CURRENT" ]; then
-            echo "needs_update=true" >> "$GITHUB_OUTPUT"
+            POM_URL="https://jitpack.io/com/github/TeamNewPipe/NewPipeExtractor/${LATEST}/NewPipeExtractor-${LATEST}.pom"
+            EXT_KT=$(curl -sL "$POM_URL" | python3 -c "
+          import sys, xml.etree.ElementTree as ET
+          try:
+              root = ET.fromstring(sys.stdin.read())
+              for dep in root.iter():
+                  if dep.tag.endswith('dependency'):
+                      aid = next((c.text for c in dep if c.tag.endswith('artifactId')), '')
+                      ver = next((c.text for c in dep if c.tag.endswith('version')), '')
+                      if aid == 'kotlin-stdlib' and ver:
+                          print(ver.strip())
+                          break
+          except Exception:
+              pass
+          ")
+            echo "extractor_kotlin=$EXT_KT" >> "$GITHUB_OUTPUT"
+            COMPATIBLE=$(python3 -c "
+          def mm(v):
+              parts = [int(p) for p in v.split('.')[:2] if p.isdigit()]
+              return tuple(parts) if len(parts) == 2 else None
+          p, e = mm('$PROJECT_KT'), mm('$EXT_KT')
+          print('true' if (e is None or p is None or e <= p) else 'false')
+          ")
+            if [ "$COMPATIBLE" = "true" ]; then
+              echo "needs_update=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "::warning::Skipping NewPipeExtractor $LATEST (requires Kotlin $EXT_KT, project uses Kotlin $PROJECT_KT)"
+              echo "needs_update=false" >> "$GITHUB_OUTPUT"
+            fi
           else
             echo "needs_update=false" >> "$GITHUB_OUTPUT"
           fi

@@ -105,7 +105,12 @@ jobs:
           REDTUBE_KEYSTORE_PASSWORD: ${{ secrets.REDTUBE_KEYSTORE_PASSWORD }}
           REDTUBE_KEY_ALIAS: ${{ secrets.REDTUBE_KEY_ALIAS }}
           REDTUBE_KEY_PASSWORD: ${{ secrets.REDTUBE_KEY_PASSWORD }}
-        run: ./gradlew testDebugUnitTest assembleDebug assembleRelease --no-daemon
+        run: |
+          ./gradlew testDebugUnitTest assembleDebug assembleRelease --no-daemon || {
+            echo "::warning::First Gradle attempt failed — retrying once after 5s in case of transient repository error..."
+            sleep 5
+            ./gradlew testDebugUnitTest assembleDebug assembleRelease --no-daemon
+          }
 
       - name: Stage versioned APK artifacts & verify signature
         id: apks
