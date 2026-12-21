@@ -116,7 +116,7 @@
     <string name="default_speed">سرعت پیش‌فرض پخش</string>
     <string name="sponsorblock_categories">دسته‌های اسپانسر‌بلاک</string>
     <string name="diagnostics_section">استخراج‌کننده و درباره برنامه</string>
-    <string name="extractor_version_label">NewPipeExtractor v0.27.1</string>
+    <string name="extractor_version_label">NewPipeExtractor v0.27.2</string>
     <string name="extractor_update_desc">یوتیوب مرتب تغییر می‌کند. در صورت خطا، حافظه پنهان را پاک کنید یا نسخه جدید استخراج‌کننده را بررسی کنید.</string>
     <string name="clear_stream_cache">پاک کردن کش آدرس‌های پخش</string>
     <string name="cache_cleared">حافظه پنهان پاک شد</string>
@@ -153,8 +153,13 @@
     <string name="sleep_timer_off">خاموش</string>
     <string name="sleep_timer_minutes">%1$d دقیقه</string>
     <string name="likes_format">%1$s پسند</string>
-    <string name="web_player">پخش‌کننده وب</string>
-    <string name="mobile_web_player">نسخه موبایل</string>
+    <string name="captions_label">زیرنویس</string>
+    <string name="captions_off">خاموش</string>
+    <string name="no_captions_available">زیرنویسی موجود نیست</string>
+    <string name="player_settings">تنظیمات پخش‌کننده</string>
+    <string name="loop_video">تکرار ویدیو</string>
+    <string name="stats_label">اطلاعات استریم</string>
+    <string name="sponsor_skipped_inline">%1$s (رد شد)</string>
     <string name="save_account_quick_signin_title">ذخیره حساب برای ورود سریع</string>
     <string name="save_account_quick_signin_desc">ورود مجدد با یک ضربه بدون باز شدن صفحه گوگل</string>
     <string name="saved_account_label">حساب ذخیره‌شده گوگل</string>

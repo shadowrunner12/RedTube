@@ -47,6 +47,8 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.Loop
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -69,11 +71,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -103,9 +107,12 @@ import io.sadaftube.app.domain.model.CommentItem
 import io.sadaftube.app.domain.model.StreamOption
 import io.sadaftube.app.domain.model.VideoItem
 import io.sadaftube.app.player.PlayerUiState
+import io.sadaftube.app.player.SubtitleTrackOption
 import io.sadaftube.app.ui.theme.BidiUtils
 import io.sadaftube.app.ui.theme.YouTubeRed
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
@@ -116,12 +123,18 @@ fun FullPlayerOverlay(
     settings: AppSettings,
     exoPlayer: ExoPlayer,
     libraryRepository: LibraryRepository,
+    positionMsFlow: StateFlow<Long> = remember { MutableStateFlow(0L) },
+    bufferedPositionMsFlow: StateFlow<Long> = remember { MutableStateFlow(0L) },
     onMinimize: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onEnterPip: (() -> Unit)? = null,
+    onTogglePlayPause: () -> Unit = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() },
     onSelectQuality: (StreamOption?) -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onSetSleepTimer: (Int) -> Unit = {},
+    onToggleLoopVideo: () -> Unit = {},
+    onToggleCaptions: () -> Boolean = { false },
+    onSelectSubtitleTrack: (SubtitleTrackOption?) -> Unit = {},
     onSeekBy: (Long) -> Unit,
     onToggleOriginalAudio: (Boolean) -> Unit,
     onUndoSponsorSkip: () -> Unit,
@@ -155,35 +168,40 @@ fun FullPlayerOverlay(
 
     var showQualitySheet by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
+    var showCaptionsSheet by remember { mutableStateOf(false) }
+    var showPlayerSettingsSheet by remember { mutableStateOf(false) }
     var showPlaylistSheet by remember { mutableStateOf(false) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
     var gestureFeedback by remember { mutableStateOf<String?>(null) }
-    var manualWebPlayer by remember(video.id) { mutableStateOf(false) }
-    var autoWebFallback by remember(video.id) { mutableStateOf(false) }
-    var userForcedNative by remember(video.id) { mutableStateOf(false) }
-    var mobileWebMode by remember(video.id) { mutableStateOf(false) }
-    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
-    val useWebPlayer = manualWebPlayer || autoWebFallback
+    var controlsVisible by remember(video.id) { mutableStateOf(true) }
+    var controlsInteractionTick by remember { mutableIntStateOf(0) }
 
-    androidx.compose.runtime.LaunchedEffect(
-        state.isLoading,
-        state.errorMessage,
-        state.streamDetails,
-        state.isOfflinePlayback,
-        userForcedNative
-    ) {
-        if (state.isLoading || (state.streamDetails != null && state.errorMessage == null)) {
-            autoWebFallback = false
-        } else if (!state.isLoading && state.errorMessage != null && !state.isOfflinePlayback && !userForcedNative) {
-            exoPlayer.stop()
-            exoPlayer.clearMediaItems()
-            autoWebFallback = true
+    // Auto-hide controls 3.5s after last interaction while actively playing
+    androidx.compose.runtime.LaunchedEffect(controlsVisible, state.isPlaying, state.isBuffering, state.isLoading, controlsInteractionTick) {
+        if (controlsVisible && state.isPlaying && !state.isBuffering && !state.isLoading) {
+            delay(3500L)
+            controlsVisible = false
         }
     }
 
     val isSubscribed by libraryRepository.observeIsSubscribed(video.channelId).collectAsState(initial = false)
     val playlists by libraryRepository.observePlaylists().collectAsState(initial = emptyList())
+
+    val activeQualityPillLabel = when {
+        state.audioOnlyMode -> stringResource(R.string.audio_only)
+        state.selectedQuality != null -> {
+            val q = state.selectedQuality
+            if (q.height > 0 && q.fps >= 50) "${q.height}p${q.fps}"
+            else if (q.height > 0) "${q.height}p"
+            else q.label
+        }
+        else -> stringResource(R.string.auto_quality)
+    }
+
+    val hasNextAction = state.hasNextInQueue ||
+        state.relatedVideos.isNotEmpty() ||
+        state.streamDetails?.relatedVideos?.isNotEmpty() == true
 
     fun showTransientGesture(label: String) {
         gestureFeedback = label
@@ -202,7 +220,7 @@ fun FullPlayerOverlay(
                 .fillMaxSize()
                 .then(if (!state.isFullscreen) Modifier.statusBarsPadding() else Modifier)
         ) {
-            // Video surface + gestures container
+            // Native video surface + gestures + custom YouTube-style overlay controls
             Box(
                 modifier = (if (state.isFullscreen) {
                     Modifier.fillMaxSize()
@@ -210,17 +228,8 @@ fun FullPlayerOverlay(
                     Modifier.fillMaxWidth().aspectRatio(16f / 9f)
                 })
                     .background(Color.Black)
-
             ) {
-                if (useWebPlayer && !state.isOfflinePlayback) {
-                    WebVideoPlayer(
-                        videoId = video.id,
-                        incognitoMode = settings.incognitoMode,
-                        mobileWebMode = mobileWebMode,
-                        keepScreenOn = settings.keepScreenOn,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else if (state.audioOnlyMode) {
+                if (state.audioOnlyMode) {
                     AsyncImage(
                         model = video.thumbnailUrl,
                         contentDescription = video.title,
@@ -253,11 +262,8 @@ fun FullPlayerOverlay(
                         factory = { ctx ->
                             PlayerView(ctx).apply {
                                 player = exoPlayer
-                                useController = true
+                                useController = false
                                 keepScreenOn = settings.keepScreenOn
-                                setShowNextButton(false)
-                                setShowPreviousButton(false)
-                                playerViewRef = this
                             }
                         },
                         update = { view ->
@@ -270,163 +276,172 @@ fun FullPlayerOverlay(
                     )
                 }
 
-                // Transparent layer above the PlayerView: the native view eats touches, so gestures live here
-                if (!useWebPlayer) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(top = 52.dp, bottom = 96.dp)
-                    .pointerInput(video.id, settings.doubleTapSeekSeconds) {
-                        detectTapGestures(
-                            onPress = { offset ->
-                                val rightSide = offset.x >= size.width / 2f
-                                var holding = false
-                                var prevSpeed = 1f
-                                var wasPlaying = true
-                                val holdJob = scope.launch {
-                                    delay(450L)
-                                    holding = true
-                                    prevSpeed = exoPlayer.playbackParameters.speed
-                                    wasPlaying = exoPlayer.playWhenReady
-                                    if (rightSide) {
-                                        exoPlayer.setPlaybackSpeed(2f)
-                                        gestureFeedback = "2x \u25B6\u25B6"
-                                    } else {
-                                        exoPlayer.playWhenReady = false
-                                        gestureFeedback = "\u25C0\u25C0 2x"
-                                        while (true) {
-                                            val target = (exoPlayer.currentPosition - 500L).coerceAtLeast(0L)
-                                            exoPlayer.seekTo(target)
-                                            if (target == 0L) break
-                                            delay(250L)
-                                        }
-                                    }
-                                }
-                                tryAwaitRelease()
-                                holdJob.cancel()
-                                if (holding) {
-                                    if (rightSide) exoPlayer.setPlaybackSpeed(prevSpeed)
-                                    else exoPlayer.playWhenReady = wasPlaying
-                                    gestureFeedback = null
-                                }
-                            },
-                            onTap = {
-                                playerViewRef?.let { v ->
-                                    if (v.isControllerFullyVisible) v.hideController() else v.showController()
-                                }
-                            },
-                            onDoubleTap = { offset ->
-                                val seekSec = settings.doubleTapSeekSeconds
-                                val isRightHalf = offset.x >= size.width / 2f
-                                if (isRightHalf) {
-                                    onSeekBy(seekSec * 1000L)
-                                    showTransientGesture(context.getString(R.string.seek_seconds_forward, seekSec))
-                                } else {
-                                    onSeekBy(-seekSec * 1000L)
-                                    showTransientGesture(context.getString(R.string.seek_seconds_backward, seekSec))
-                                }
-                            }
-                        )
-                    }
-                    .pointerInput(video.id) {
-                        var dragX = 0f
-                        detectVerticalDragGestures(
-                            onDragStart = { offset -> dragX = offset.x },
-                            onVerticalDrag = { change, dragAmount ->
-                                change.consume()
-                                val deltaFraction = -dragAmount / size.height.coerceAtLeast(1)
-                                if (dragX < size.width / 2f) {
-                                    // Left half -> Brightness
-                                    val activity = context as? Activity
-                                    val window = activity?.window
-                                    if (window != null) {
-                                        val lp = window.attributes
-                                        val current = if (lp.screenBrightness < 0f) 0.5f else lp.screenBrightness
-                                        val next = (current + deltaFraction).coerceIn(0.05f, 1.0f)
-                                        lp.screenBrightness = next
-                                        window.attributes = lp
-                                        showTransientGesture(
-                                            context.getString(R.string.brightness_label, (next * 100).toInt())
-                                        )
-                                    }
-                                } else {
-                                    // Right half -> Media Volume
-                                    val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                                    if (am != null) {
-                                        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                                        val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-                                        val step = if (deltaFraction > 0.03f) 1 else if (deltaFraction < -0.03f) -1 else 0
-                                        if (step != 0) {
-                                            val nextVol = (curVol + step).coerceIn(0, maxVol)
-                                            am.setStreamVolume(AudioManager.STREAM_MUSIC, nextVol, 0)
-                                            showTransientGesture(
-                                                context.getString(R.string.volume_label, (nextVol * 100 / maxVol))
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        )
-                    }
-                    )
-                }
-
-                // Top overlay controls (Minimize + Queue Prev/Next + PiP + Fullscreen)
-                Row(
+                // Gesture layer (tap toggles controls, double-tap seeks, hold = 2x speed/rewind, vertical drag = brightness/volume)
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.TopStart)
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    IconButton(onClick = onMinimize) {
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = stringResource(R.string.minimize),
-                            tint = Color.White
-                        )
-                    }
-                    Row {
-                        if (state.hasActiveQueue) {
-                            IconButton(
-                                onClick = onPreviousTrack,
-                                enabled = state.hasPreviousInQueue
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SkipPrevious,
-                                    contentDescription = stringResource(R.string.previous_track),
-                                    tint = if (state.hasPreviousInQueue) Color.White else Color.White.copy(alpha = 0.38f)
-                                )
-                            }
-                            IconButton(
-                                onClick = onNextTrack,
-                                enabled = state.hasNextInQueue
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SkipNext,
-                                    contentDescription = stringResource(R.string.next_track),
-                                    tint = if (state.hasNextInQueue) Color.White else Color.White.copy(alpha = 0.38f)
-                                )
-                            }
-                        }
-                        if (onEnterPip != null) {
-                            IconButton(onClick = onEnterPip) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PictureInPictureAlt,
-                                    contentDescription = stringResource(R.string.pip),
-                                    tint = Color.White
-                                )
-                            }
-                        }
-                        IconButton(onClick = onToggleFullscreen) {
-                            Icon(
-                                imageVector = if (state.isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                                contentDescription = stringResource(R.string.fullscreen),
-                                tint = Color.White
+                        .fillMaxSize()
+                        .pointerInput(video.id, settings.doubleTapSeekSeconds) {
+                            detectTapGestures(
+                                onPress = { offset ->
+                                    val rightSide = offset.x >= size.width / 2f
+                                    var holding = false
+                                    var prevSpeed = 1f
+                                    var wasPlaying = true
+                                    val holdJob = scope.launch {
+                                        delay(450L)
+                                        holding = true
+                                        prevSpeed = exoPlayer.playbackParameters.speed
+                                        wasPlaying = exoPlayer.playWhenReady
+                                        if (rightSide) {
+                                            exoPlayer.setPlaybackSpeed(2f)
+                                            gestureFeedback = "2x \u25B6\u25B6"
+                                        } else {
+                                            exoPlayer.playWhenReady = false
+                                            gestureFeedback = "\u25C0\u25C0 2x"
+                                            while (true) {
+                                                val target = (exoPlayer.currentPosition - 500L).coerceAtLeast(0L)
+                                                exoPlayer.seekTo(target)
+                                                if (target == 0L) break
+                                                delay(250L)
+                                            }
+                                        }
+                                    }
+                                    tryAwaitRelease()
+                                    holdJob.cancel()
+                                    if (holding) {
+                                        if (rightSide) exoPlayer.setPlaybackSpeed(prevSpeed)
+                                        else exoPlayer.playWhenReady = wasPlaying
+                                        gestureFeedback = null
+                                    }
+                                },
+                                onTap = {
+                                    controlsVisible = !controlsVisible
+                                    controlsInteractionTick++
+                                },
+                                onDoubleTap = { offset ->
+                                    val seekSec = settings.doubleTapSeekSeconds
+                                    val isRightHalf = offset.x >= size.width / 2f
+                                    if (isRightHalf) {
+                                        onSeekBy(seekSec * 1000L)
+                                        showTransientGesture(context.getString(R.string.seek_seconds_forward, seekSec))
+                                    } else {
+                                        onSeekBy(-seekSec * 1000L)
+                                        showTransientGesture(context.getString(R.string.seek_seconds_backward, seekSec))
+                                    }
+                                    controlsInteractionTick++
+                                }
                             )
                         }
+                        .pointerInput(video.id) {
+                            var dragX = 0f
+                            detectVerticalDragGestures(
+                                onDragStart = { offset -> dragX = offset.x },
+                                onVerticalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val deltaFraction = -dragAmount / size.height.coerceAtLeast(1)
+                                    if (dragX < size.width / 2f) {
+                                        val activity = context as? Activity
+                                        val window = activity?.window
+                                        if (window != null) {
+                                            val lp = window.attributes
+                                            val current = if (lp.screenBrightness < 0f) 0.5f else lp.screenBrightness
+                                            val next = (current + deltaFraction).coerceIn(0.05f, 1.0f)
+                                            lp.screenBrightness = next
+                                            window.attributes = lp
+                                            showTransientGesture(
+                                                context.getString(R.string.brightness_label, (next * 100).toInt())
+                                            )
+                                        }
+                                    } else {
+                                        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                                        if (am != null) {
+                                            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                            val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                            val step = if (deltaFraction > 0.03f) 1 else if (deltaFraction < -0.03f) -1 else 0
+                                            if (step != 0) {
+                                                val nextVol = (curVol + step).coerceIn(0, maxVol)
+                                                am.setStreamVolume(AudioManager.STREAM_MUSIC, nextVol, 0)
+                                                showTransientGesture(
+                                                    context.getString(R.string.volume_label, (nextVol * 100 / maxVol))
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                )
+
+                // Custom YouTube-style overlay controls matching attached screenshot
+                YouTubePlayerControlsOverlay(
+                    visible = controlsVisible,
+                    isPlaying = state.isPlaying,
+                    isBuffering = state.isLoading || state.isBuffering,
+                    isLive = video.isLive || state.streamDetails?.video?.isLive == true,
+                    isFullscreen = state.isFullscreen,
+                    qualityLabel = activeQualityPillLabel,
+                    speedLabel = "${state.playbackSpeed}x",
+                    ccEnabled = state.ccEnabled,
+                    hasPreviousInQueue = state.hasPreviousInQueue,
+                    hasNextAction = hasNextAction,
+                    positionMsFlow = positionMsFlow,
+                    bufferedPositionMsFlow = bufferedPositionMsFlow,
+                    durationMs = state.durationMs,
+                    sponsorSegments = state.sponsorSegments,
+                    lastSkippedCategory = state.lastSkippedCategory,
+                    onMinimize = onMinimize,
+                    onQualityClick = {
+                        controlsInteractionTick++
+                        showQualitySheet = true
+                    },
+                    onSpeedClick = {
+                        controlsInteractionTick++
+                        showSpeedSheet = true
+                    },
+                    onCaptionsClick = {
+                        controlsInteractionTick++
+                        if (state.subtitleTracks.size > 1) {
+                            showCaptionsSheet = true
+                        } else if (state.subtitleTracks.size == 1) {
+                            onToggleCaptions()
+                        } else {
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.no_captions_available),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    onSettingsClick = {
+                        controlsInteractionTick++
+                        showPlayerSettingsSheet = true
+                    },
+                    onToggleFullscreen = {
+                        controlsInteractionTick++
+                        onToggleFullscreen()
+                    },
+                    onTogglePlayPause = {
+                        controlsInteractionTick++
+                        onTogglePlayPause()
+                    },
+                    onPreviousOrRewind = {
+                        controlsInteractionTick++
+                        if (state.hasPreviousInQueue) onPreviousTrack()
+                        else onSeekBy(-settings.doubleTapSeekSeconds * 1000L)
+                    },
+                    onNext = {
+                        controlsInteractionTick++
+                        onNextTrack()
+                    },
+                    onSeekTo = { target ->
+                        controlsInteractionTick++
+                        onSeekTo(target)
+                    },
+                    onUndoSponsorSkip = {
+                        controlsInteractionTick++
+                        onUndoSponsorSkip()
                     }
-                }
+                )
 
                 // Gesture feedback HUD
                 androidx.compose.animation.AnimatedVisibility(
@@ -445,54 +460,13 @@ fun FullPlayerOverlay(
                             .padding(horizontal = 16.dp, vertical = 8.dp)
                     )
                 }
-
-                // SponsorBlock skipped pill + Undo
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = state.lastSkippedCategory != null,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 12.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = Color.Black.copy(alpha = 0.82f)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 2.dp, bottom = 2.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.sponsor_skipped, state.lastSkippedCategory.orEmpty()),
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                            TextButton(onClick = onUndoSponsorSkip) {
-                                Text(stringResource(R.string.undo), color = MaterialTheme.colorScheme.primary)
-                            }
-                        }
-                    }
-                }
-
-                if (!useWebPlayer && (state.isLoading || state.isBuffering)) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        modifier = Modifier.align(Alignment.Center)
-                    )
-                }
             }
 
             if (!state.isFullscreen) {
-                if (state.errorMessage != null && !state.isOfflinePlayback && !useWebPlayer) {
+                if (state.errorMessage != null && !state.isOfflinePlayback) {
                     ExtractorErrorState(
                         errorDetail = state.errorMessage,
-                        onRetry = {
-                            userForcedNative = false
-                            autoWebFallback = false
-                            manualWebPlayer = false
-                            onRetry()
-                        },
+                        onRetry = onRetry,
                         onOpenSettings = onOpenSettings,
                         onSignIn = onSignIn,
                         modifier = Modifier.weight(1f)
@@ -924,28 +898,16 @@ fun FullPlayerOverlay(
                                         onClick = { onToggleOriginalAudio(!state.originalAudioLocked) }
                                     )
                                     YouTubeActionPill(
-                                        icon = Icons.Rounded.PictureInPictureAlt,
-                                        label = stringResource(R.string.web_player),
-                                        selected = useWebPlayer,
-                                        onClick = {
-                                            if (useWebPlayer) {
-                                                userForcedNative = true
-                                                manualWebPlayer = false
-                                                autoWebFallback = false
-                                                onRetry()
-                                            } else {
-                                                exoPlayer.stop()
-                                                exoPlayer.clearMediaItems()
-                                                manualWebPlayer = true
-                                            }
-                                        }
+                                        icon = Icons.Rounded.Loop,
+                                        label = stringResource(R.string.loop_video),
+                                        selected = state.loopVideo,
+                                        onClick = onToggleLoopVideo
                                     )
-                                    if (useWebPlayer) {
+                                    if (onEnterPip != null) {
                                         YouTubeActionPill(
-                                            icon = Icons.Rounded.Fullscreen,
-                                            label = stringResource(R.string.mobile_web_player),
-                                            selected = mobileWebMode,
-                                            onClick = { mobileWebMode = !mobileWebMode }
+                                            icon = Icons.Rounded.PictureInPictureAlt,
+                                            label = stringResource(R.string.pip),
+                                            onClick = onEnterPip
                                         )
                                     }
                                 }
@@ -1265,8 +1227,6 @@ fun FullPlayerOverlay(
                         )
                     },
                     modifier = Modifier.clickable {
-                        manualWebPlayer = false
-                        autoWebFallback = false
                         onSelectQuality(option)
                         showQualitySheet = false
                     }
@@ -1278,12 +1238,143 @@ fun FullPlayerOverlay(
                     RadioButton(selected = state.audioOnlyMode, onClick = null)
                 },
                 modifier = Modifier.clickable {
-                    manualWebPlayer = false
-                    autoWebFallback = false
                     onSelectQuality(null)
                     showQualitySheet = false
                 }
             )
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+
+    if (showCaptionsSheet) {
+        ModalBottomSheet(onDismissRequest = { showCaptionsSheet = false }) {
+            Text(
+                text = stringResource(R.string.captions_label),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.captions_off)) },
+                leadingContent = {
+                    RadioButton(selected = !state.ccEnabled, onClick = null)
+                },
+                modifier = Modifier.clickable {
+                    onSelectSubtitleTrack(null)
+                    showCaptionsSheet = false
+                }
+            )
+            state.subtitleTracks.forEach { track ->
+                ListItem(
+                    headlineContent = { Text(BidiUtils.isolate(track.label)) },
+                    leadingContent = {
+                        RadioButton(
+                            selected = state.ccEnabled && state.selectedSubtitleId == track.id,
+                            onClick = null
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        onSelectSubtitleTrack(track)
+                        showCaptionsSheet = false
+                    }
+                )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+
+    if (showPlayerSettingsSheet) {
+        ModalBottomSheet(onDismissRequest = { showPlayerSettingsSheet = false }) {
+            Text(
+                text = stringResource(R.string.player_settings),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.quality)) },
+                supportingContent = { Text(BidiUtils.ltr(activeQualityPillLabel)) },
+                leadingContent = { Icon(Icons.Rounded.HighQuality, contentDescription = null) },
+                modifier = Modifier.clickable {
+                    showPlayerSettingsSheet = false
+                    showQualitySheet = true
+                }
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.speed)) },
+                supportingContent = { Text(BidiUtils.ltr("${state.playbackSpeed}x")) },
+                leadingContent = { Icon(Icons.Rounded.Speed, contentDescription = null) },
+                modifier = Modifier.clickable {
+                    showPlayerSettingsSheet = false
+                    showSpeedSheet = true
+                }
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.captions_label)) },
+                supportingContent = {
+                    val activeCaption = state.subtitleTracks.firstOrNull { it.id == state.selectedSubtitleId }?.label
+                    Text(
+                        when {
+                            state.subtitleTracks.isEmpty() -> stringResource(R.string.no_captions_available)
+                            state.ccEnabled && activeCaption != null -> BidiUtils.isolate(activeCaption)
+                            else -> stringResource(R.string.captions_off)
+                        }
+                    )
+                },
+                leadingContent = { Icon(Icons.Rounded.ClosedCaption, contentDescription = null) },
+                modifier = Modifier.clickable {
+                    showPlayerSettingsSheet = false
+                    if (state.subtitleTracks.isNotEmpty()) {
+                        showCaptionsSheet = true
+                    } else {
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.no_captions_available),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.loop_video)) },
+                leadingContent = { Icon(Icons.Rounded.Loop, contentDescription = null) },
+                trailingContent = {
+                    Switch(checked = state.loopVideo, onCheckedChange = { onToggleLoopVideo() })
+                }
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.original_audio)) },
+                leadingContent = { Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null) },
+                trailingContent = {
+                    Switch(
+                        checked = state.originalAudioLocked,
+                        onCheckedChange = { onToggleOriginalAudio(it) }
+                    )
+                }
+            )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.audio_only)) },
+                leadingContent = { Icon(Icons.Rounded.Headphones, contentDescription = null) },
+                trailingContent = {
+                    Switch(
+                        checked = state.audioOnlyMode,
+                        onCheckedChange = { enabled ->
+                            if (enabled) onSelectQuality(null)
+                            else {
+                                state.streamDetails?.qualityOptions()?.firstOrNull()?.let(onSelectQuality)
+                            }
+                        }
+                    )
+                }
+            )
+            if (onEnterPip != null) {
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.pip)) },
+                    leadingContent = { Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = null) },
+                    modifier = Modifier.clickable {
+                        showPlayerSettingsSheet = false
+                        onEnterPip()
+                    }
+                )
+            }
             Spacer(modifier = Modifier.height(16.dp))
         }
     }

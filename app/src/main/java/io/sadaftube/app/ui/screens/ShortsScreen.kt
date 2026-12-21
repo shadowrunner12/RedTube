@@ -305,14 +305,64 @@ fun ShortsScreen(
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else if (isActivePage && activeShortError != null) {
-                            io.sadaftube.app.ui.components.WebVideoPlayer(
-                                videoId = item.id,
-                                incognitoMode = false,
-                                mobileWebMode = false,
-                                keepScreenOn = true,
-                                loop = true,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.72f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.padding(24.dp)
+                                ) {
+                                    Text(
+                                        text = activeShortError.orEmpty(),
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    androidx.compose.material3.Button(onClick = {
+                                        activeShortError = null
+                                        isBufferingShort = true
+                                        scope.launch {
+                                            extractorService.getVideoDetails(item.id, forceRefresh = true)
+                                                .onSuccess { details ->
+                                                    val muxed = details.muxedStreams.maxByOrNull { it.height }
+                                                    if (muxed != null) {
+                                                        val src = io.sadaftube.app.player.YouTubePlaybackHttp.createStreamMediaSource(
+                                                            option = muxed,
+                                                            mediaItem = MediaItem.fromUri(Uri.parse(muxed.url)),
+                                                            dashDataSourceFactory = dashDataSourceFactory,
+                                                            progressiveDataSourceFactory = dataSourceFactory
+                                                        )
+                                                        shortsPlayer.setMediaSource(src)
+                                                        shortsPlayer.prepare()
+                                                        shortsPlayer.playWhenReady = true
+                                                    } else if (!details.hlsUrl.isNullOrBlank()) {
+                                                        val hlsSrc = io.sadaftube.app.player.YouTubePlaybackHttp.createHlsMediaSource(
+                                                            mediaItem = MediaItem.fromUri(details.hlsUrl),
+                                                            hlsDataSourceFactory = hlsDataSourceFactory
+                                                        )
+                                                        shortsPlayer.setMediaSource(hlsSrc)
+                                                        shortsPlayer.prepare()
+                                                        shortsPlayer.playWhenReady = true
+                                                    } else {
+                                                        isBufferingShort = false
+                                                        activeShortError = "No playable stream found"
+                                                    }
+                                                }
+                                                .onFailure { err ->
+                                                    isBufferingShort = false
+                                                    activeShortError = err.localizedMessage ?: "Failed to play Short"
+                                                }
+                                        }
+                                    }) {
+                                        Text(stringResource(R.string.retry))
+                                    }
+                                }
+                            }
                         }
 
                         // Subtle bottom gradient for text readability

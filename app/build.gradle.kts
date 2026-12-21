@@ -34,8 +34,8 @@ val versionProps = Properties().apply {
         file.inputStream().use { load(it) }
     }
 }
-val appVersionCode = versionProps.getProperty("VERSION_CODE")?.trim()?.toIntOrNull() ?: 24
-val appVersionName = versionProps.getProperty("VERSION_NAME")?.trim()?.takeIf { it.isNotBlank() } ?: "1.2.1"
+val appVersionCode = versionProps.getProperty("VERSION_CODE")?.trim()?.toIntOrNull() ?: 25
+val appVersionName = versionProps.getProperty("VERSION_NAME")?.trim()?.takeIf { it.isNotBlank() } ?: "1.2.2"
 
 android {
     namespace = "io.sadaftube.app"
@@ -49,7 +49,10 @@ android {
         versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        resourceConfigurations += listOf("en", "fa")
+    }
+
+    androidResources {
+        localeFilters += listOf("en", "fa")
     }
 
     val sharedDebugKeystore = file("debug.keystore")
@@ -103,8 +106,10 @@ android {
         isCoreLibraryDesugaringEnabled = true
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        }
     }
 
     buildFeatures {

@@ -125,11 +125,11 @@ object YouTubePlaybackHttp {
                     val b = req.newBuilder()
                         .url(targetUrl)
                         .header("User-Agent", ua)
-                        .header("TE", "trailers")
                     if (removeRangeHeader) {
                         b.removeHeader("Range")
                     }
                     if (isWebUrl) {
+                        b.header("TE", "trailers")
                         b.header("Origin", YOUTUBE_ORIGIN)
                         b.header("Referer", YOUTUBE_ORIGIN)
                         b.header("Sec-Fetch-Dest", "empty")
@@ -142,7 +142,7 @@ object YouTubePlaybackHttp {
                     return b.build()
                 }
 
-                val tryPostFirst = rangeParameterEnabled && isVideoPlayback && req.method == "GET"
+                val tryPostFirst = rangeParameterEnabled && isVideoPlayback && req.method == "GET" && isWebUrl
                 var response = try {
                     chain.proceed(buildAttempt(usePost = tryPostFirst))
                 } catch (e: java.io.IOException) {
@@ -176,12 +176,12 @@ object YouTubePlaybackHttp {
     }
 
     /**
-     * Probes a candidate stream URL with a short timeout, verifying HTTP 2xx, non-UMP/non-HTML
-     * `Content-Type`, and at least 1 readable media payload byte over the tunnel.
+     * Probes a candidate stream URL with a short timeout using a clean GET Range request first,
+     * verifying HTTP 2xx, non-UMP/non-HTML `Content-Type`, and at least 1 readable media byte.
      */
     fun probeStream(base: OkHttpClient, url: String, userAgent: String): Int {
         registerStreamUserAgent(url, userAgent)
-        val probeClient = buildClient(base, rangeParameterEnabled = true, rnParameterEnabled = true)
+        val probeClient = buildClient(base, rangeParameterEnabled = false, rnParameterEnabled = false)
             .newBuilder()
             .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
@@ -189,9 +189,31 @@ object YouTubePlaybackHttp {
             .build()
         val req = Request.Builder()
             .url(url)
-            .header("Range", "bytes=0-1")
+            .header("Range", "bytes=0-1023")
             .build()
-        return probeClient.newCall(req).execute().use { resp ->
+        val firstCode = probeClient.newCall(req).execute().use { resp ->
+            if (resp.code !in 200..299) return@use resp.code
+            val ct = resp.header("Content-Type")?.lowercase().orEmpty()
+            if (ct.contains("vnd.yt-ump") || ct.startsWith("text/html") || ct.startsWith("text/plain")) {
+                return@use 415
+            }
+            val hasBytes = runCatching { resp.body?.source()?.request(1) == true }.getOrDefault(false)
+            if (!hasBytes) 502 else resp.code
+        }
+        if (firstCode in 200..299 || firstCode == 415 || firstCode == 502) return firstCode
+
+        // Fallback: try with `&range=0-1023` + POST `{0x78,0}` for DASH/web clients that expect it
+        val dashProbeClient = buildClient(base, rangeParameterEnabled = true, rnParameterEnabled = true)
+            .newBuilder()
+            .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        val dashReq = Request.Builder()
+            .url(url)
+            .header("Range", "bytes=0-1023")
+            .build()
+        return dashProbeClient.newCall(dashReq).execute().use { resp ->
             if (resp.code !in 200..299) return@use resp.code
             val ct = resp.header("Content-Type")?.lowercase().orEmpty()
             if (ct.contains("vnd.yt-ump") || ct.startsWith("text/html") || ct.startsWith("text/plain")) {

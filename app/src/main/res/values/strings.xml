@@ -116,7 +116,7 @@
     <string name="default_speed">Default playback speed</string>
     <string name="sponsorblock_categories">SponsorBlock categories</string>
     <string name="diagnostics_section">Extractor &amp; About</string>
-    <string name="extractor_version_label">NewPipeExtractor v0.27.1</string>
+    <string name="extractor_version_label">NewPipeExtractor v0.27.2</string>
     <string name="extractor_update_desc">YouTube changes frequently. Clear cache or check upstream extractor updates if playback breaks.</string>
     <string name="clear_stream_cache">Clear stream URL cache</string>
     <string name="cache_cleared">Stream cache cleared</string>
@@ -153,8 +153,13 @@
     <string name="sleep_timer_off">Off</string>
     <string name="sleep_timer_minutes">%1$d min</string>
     <string name="likes_format">%1$s likes</string>
-    <string name="web_player">Web Player</string>
-    <string name="mobile_web_player">Mobile Web</string>
+    <string name="captions_label">Captions</string>
+    <string name="captions_off">Off</string>
+    <string name="no_captions_available">No captions available</string>
+    <string name="player_settings">Player settings</string>
+    <string name="loop_video">Loop video</string>
+    <string name="stats_label">Stream info</string>
+    <string name="sponsor_skipped_inline">%1$s (Skipped)</string>
     <string name="save_account_quick_signin_title">Save account for quick sign-in</string>
     <string name="save_account_quick_signin_desc">Sign back in with one tap without opening Google</string>
     <string name="saved_account_label">Saved Google Account</string>

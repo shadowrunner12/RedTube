@@ -813,11 +813,35 @@ class InnerTubeAccountClient(
                 )
                 add(
                     PlayerClientProfile(
+                        label = "android",
+                        clientName = "ANDROID",
+                        clientVersion = "20.10.38",
+                        clientId = "3",
+                        userAgent = "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
+                        extraClientJson = ""","androidSdkVersion":34,"osName":"Android","osVersion":"14"""",
+                        supportsCookies = false,
+                        useGapis = true
+                    )
+                )
+                add(
+                    PlayerClientProfile(
                         label = "android_vr",
                         clientName = "ANDROID_VR",
                         clientVersion = "1.60.19",
                         clientId = "28",
                         userAgent = androidVrUa,
+                        extraClientJson = ""","deviceMake":"Oculus","deviceModel":"Quest 3","osName":"Android","osVersion":"12L","androidSdkVersion":32""",
+                        supportsCookies = false,
+                        useGapis = true
+                    )
+                )
+                add(
+                    PlayerClientProfile(
+                        label = "android_vr_171",
+                        clientName = "ANDROID_VR",
+                        clientVersion = "1.71.26",
+                        clientId = "28",
+                        userAgent = "com.google.android.apps.youtube.vr.oculus/1.71.26 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
                         extraClientJson = ""","deviceMake":"Oculus","deviceModel":"Quest 3","osName":"Android","osVersion":"12L","androidSdkVersion":32""",
                         supportsCookies = false,
                         useGapis = true
@@ -834,17 +858,6 @@ class InnerTubeAccountClient(
                         supportsCookies = false
                     )
                 )
-                add(
-                    PlayerClientProfile(
-                        label = "tv_simply_embed",
-                        clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-                        clientVersion = "2.0",
-                        clientId = "85",
-                        userAgent = ps4EmbedUa,
-                        extraContextJson = ""","thirdParty":{"embedUrl":"https://www.youtube.com/"}""",
-                        supportsCookies = current != null
-                    )
-                )
                 if (current != null) {
                     add(
                         PlayerClientProfile(
@@ -856,19 +869,6 @@ class InnerTubeAccountClient(
                             supportsCookies = true
                         )
                     )
-                }
-                add(
-                    PlayerClientProfile(
-                        label = "tv_simply_ps4",
-                        clientName = "TVHTML5_SIMPLY",
-                        clientVersion = "1.1",
-                        clientId = "75",
-                        userAgent = ps4LeanbackUa,
-                        extraClientJson = ""","platform":"GAME_CONSOLE","osName":"PlayStation 4","deviceMake":"Sony","deviceModel":"PS4"""",
-                        supportsCookies = false
-                    )
-                )
-                if (current != null) {
                     add(
                         PlayerClientProfile(
                             label = "web_safari",
@@ -980,19 +980,55 @@ class InnerTubeAccountClient(
                     (parsed.muxedStreams + parsed.videoOnlyStreams + parsed.audioStreams).forEach { opt ->
                         io.sadaftube.app.player.YouTubePlaybackHttp.registerStreamUserAgent(opt.url, profile.userAgent)
                     }
+                    parsed.hlsUrl?.takeIf { it.isNotBlank() }?.let { hls ->
+                        io.sadaftube.app.player.YouTubePlaybackHttp.registerStreamUserAgent(hls, profile.userAgent)
+                    }
 
+                    // Validate the FULL HLS chain (master.m3u8 -> variant.m3u8 -> real media segment chunk)
+                    // because manifest.googlevideo.com often returns 200 even when actual rr*.googlevideo.com chunks return 403.
                     fun probeHls(): Boolean {
                         val hls = parsed.hlsUrl?.takeIf { it.isNotBlank() } ?: return false
-                        return runCatching {
-                            val hb = Request.Builder()
-                                .url(hls)
-                                .header("User-Agent", profile.userAgent)
+                        fun fetchText(url: String): String? = runCatching {
+                            val hb = Request.Builder().url(url).header("User-Agent", profile.userAgent)
                             if (!profile.useGapis) {
-                                hb.header("Origin", ORIGIN)
-                                hb.header("Referer", "$ORIGIN/")
+                                hb.header("Origin", ORIGIN).header("Referer", "$ORIGIN/")
                             }
                             hlsProbeClient.newCall(hb.build()).execute().use { resp ->
-                                resp.isSuccessful && (resp.body?.source()?.request(1) == true)
+                                if (!resp.isSuccessful) {
+                                    lastError = "InnerTube ${profile.label} HLS HTTP ${resp.code}"
+                                    return@use null
+                                }
+                                resp.body?.string()
+                            }
+                        }.getOrNull()
+
+                        val master = fetchText(hls) ?: return false
+                        val variantUrl = master.lineSequence()
+                            .map { it.trim() }
+                            .firstOrNull { it.startsWith("http://") || it.startsWith("https://") }
+                            ?: return false
+                        val variantText = fetchText(variantUrl) ?: return false
+                        val chunkUrl = variantText.lineSequence()
+                            .map { it.trim() }
+                            .firstOrNull { it.startsWith("http://") || it.startsWith("https://") }
+                            ?: return false
+                        io.sadaftube.app.player.YouTubePlaybackHttp.registerStreamUserAgent(chunkUrl, profile.userAgent)
+                        return runCatching {
+                            val cb = Request.Builder().url(chunkUrl).header("User-Agent", profile.userAgent)
+                            if (!profile.useGapis) {
+                                cb.header("Origin", ORIGIN).header("Referer", "$ORIGIN/")
+                            }
+                            hlsProbeClient.newCall(cb.build()).execute().use { resp ->
+                                if (!resp.isSuccessful) {
+                                    lastError = "InnerTube ${profile.label} HLS chunk HTTP ${resp.code}"
+                                    return@use false
+                                }
+                                val ct = resp.header("Content-Type")?.lowercase().orEmpty()
+                                if (ct.startsWith("text/html") || ct.startsWith("text/plain")) {
+                                    lastError = "InnerTube ${profile.label} HLS chunk bad type"
+                                    return@use false
+                                }
+                                resp.body?.source()?.request(1) == true
                             }
                         }.getOrDefault(false)
                     }

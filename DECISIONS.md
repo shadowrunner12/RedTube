@@ -95,4 +95,14 @@
   - Updated `UpdateChecker.selectApkDownloadUrl()` to match the running build type (`BuildConfig.DEBUG`) so debug builds only download `-debug.apk` and release builds only download signed release APKs.
   - Aligned `auto-release.yml` with `build-release.yml` to decode optional `REDTUBE_KEYSTORE_BASE64` secrets and log/publish the APK SHA-256 certificate fingerprint on every release.
 
+## v1.2.2
+- **Upgraded to `NewPipeExtractor v0.27.2` (Kotlin `2.5.0`, KSP `2.3.16`, Room `2.8.5`)** and fixed native playback failures:
+  - Fixed false-positive `probeHls()` in `InnerTubeAccountClient` that stopped after checking only the master `.m3u8` (which returns HTTP 200 even when media segments return 403). `probeHls()` now follows `master.m3u8 -> variant.m3u8 -> real media segment` and registers the exact HLS `User-Agent` so ExoPlayer `HlsMediaSource` matches the client.
+  - Updated `YouTubePlaybackHttp.probeStream()` to probe with clean `GET` `Range: bytes=0-1023` (falling back to `POST {0x78,0}` + `&range=` only when needed) and stopped sending desktop `TE: trailers` headers to non-web mobile/VR streams.
+  - Added `ANDROID` (`20.10.38`) and `ANDROID_VR` (`1.71.26`) client profiles and removed dead `TVHTML5_SIMPLY_EMBEDDED_PLAYER` (HTTP 403) / `TVHTML5_SIMPLY` (`UNPLAYABLE`).
+- **Removed `WebVideoPlayer` completely**: Deleted `WebVideoPlayer.kt` and removed all automatic/manual WebView fallback paths and pills from `FullPlayerSheet`, `ShortsScreen`, and string resources. Errors now stay in the native player with Retry/Settings/Sign-in actions.
+- **Custom YouTube-style on-screen player controls (`YouTubePlayerControls.kt`)**:
+  - Replaced default ExoPlayer controls with a custom auto-hiding Compose overlay featuring top-bar resolution pill (`1080p60`), speed pill (`1.0x`), real `CC` captions toggle & track picker (`onTracksChanged`), player settings gear sheet (Quality, Speed, Captions, Loop Video, Original Audio, Audio Only, PiP), translucent center Play/Pause/Previous/Next circles, timestamp / red `● LIVE` badge, inline green `Sponsor (Skipped)` undo label, and an interactive YouTube Red seekbar with colored SponsorBlock timeline segments, edge tick marks, and downward triangle marker.
+
+
 

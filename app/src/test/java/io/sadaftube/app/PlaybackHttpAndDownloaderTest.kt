@@ -103,27 +103,42 @@ class PlaybackHttpAndDownloaderTest {
                 }
                 .build()
 
-            val streamUrl = "https://rr1---sn-test.googlevideo.com/videoplayback?expire=1999999999&itag=140&c=VISIONOS"
-            val req = Request.Builder()
-                .url(streamUrl.toHttpUrl())
-                .header("Range", "bytes=0-650")
-                .build()
-
-            dashClient.newCall(req).execute().use { resp ->
+            val visionOsUrl = "https://rr1---sn-test.googlevideo.com/videoplayback?expire=1999999999&itag=140&c=VISIONOS"
+            dashClient.newCall(
+                Request.Builder()
+                    .url(visionOsUrl.toHttpUrl())
+                    .header("Range", "bytes=0-650")
+                    .build()
+            ).execute().use { resp ->
                 assertEquals(206, resp.code)
             }
 
-            val recorded = server.takeRequest()
-            assertEquals("POST", recorded.method)
-            assertArrayEquals(byteArrayOf(0x78, 0x00), recorded.body.readByteArray())
-            assertNull("Range header must be moved to query param in DASH mode", recorded.getHeader("Range"))
-            val path = recorded.path.orEmpty()
-            assertTrue("URL must contain &range=0-650, got $path", path.contains("range=0-650"))
-            assertTrue("URL must contain &rn=, got $path", path.contains("rn="))
+            val visionRecorded = server.takeRequest()
+            assertEquals("GET", visionRecorded.method)
+            assertNull("Range header must be moved to query param in DASH mode", visionRecorded.getHeader("Range"))
+            val visionPath = visionRecorded.path.orEmpty()
+            assertTrue("URL must contain &range=0-650, got $visionPath", visionPath.contains("range=0-650"))
+            assertTrue("URL must contain &rn=, got $visionPath", visionPath.contains("rn="))
             assertEquals(
                 org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper.getVisionOsUserAgent(null),
-                recorded.getHeader("User-Agent")
+                visionRecorded.getHeader("User-Agent")
             )
+
+            // Web / TV clients still send POST {0x78, 0x00} first
+            server.enqueue(MockResponse().setResponseCode(200).setBody("ok"))
+            val tvUrl = "https://rr1---sn-test.googlevideo.com/videoplayback?expire=1999999999&itag=140&c=TVHTML5"
+            dashClient.newCall(
+                Request.Builder()
+                    .url(tvUrl.toHttpUrl())
+                    .header("Range", "bytes=0-650")
+                    .build()
+            ).execute().use { resp ->
+                assertEquals(206, resp.code)
+            }
+            val tvRecorded = server.takeRequest()
+            assertEquals("POST", tvRecorded.method)
+            assertArrayEquals(byteArrayOf(0x78, 0x00), tvRecorded.body.readByteArray())
+            assertTrue(tvRecorded.path.orEmpty().contains("range=0-650"))
         } finally {
             server.shutdown()
         }

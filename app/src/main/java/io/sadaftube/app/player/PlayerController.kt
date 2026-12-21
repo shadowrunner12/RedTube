@@ -10,6 +10,8 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -45,6 +47,15 @@ import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import org.schabi.newpipe.extractor.Page
 import java.io.File
+import java.util.Locale
+
+data class SubtitleTrackOption(
+    val id: String,
+    val label: String,
+    val language: String?,
+    val groupIndex: Int,
+    val trackIndex: Int
+)
 
 data class PlayerUiState(
     val currentVideo: VideoItem? = null,
@@ -57,6 +68,10 @@ data class PlayerUiState(
     val selectedQuality: StreamOption? = null,
     val audioOnlyMode: Boolean = false,
     val originalAudioLocked: Boolean = true,
+    val loopVideo: Boolean = false,
+    val subtitleTracks: List<SubtitleTrackOption> = emptyList(),
+    val ccEnabled: Boolean = false,
+    val selectedSubtitleId: String? = null,
     val dislikeCount: Long = -1L,
     val rydLikes: Long = -1L,
     val comments: List<CommentItem> = emptyList(),
@@ -160,9 +175,12 @@ class PlayerController(
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
-    // Dedicated playback position flow so only MiniPlayerBar observes 1 Hz ticks (zero root/sheet recomposition storm)
+    // Dedicated playback position & buffer flows so only MiniPlayerBar/seekbar observe ticks (zero root recomposition storm)
     private val _positionMs = MutableStateFlow(0L)
     val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
+
+    private val _bufferedPositionMs = MutableStateFlow(0L)
+    val bufferedPositionMs: StateFlow<Long> = _bufferedPositionMs.asStateFlow()
 
     private var loadJob: Job? = null
     private var commentsJob: Job? = null
@@ -176,9 +194,55 @@ class PlayerController(
                 _uiState.update { it.copy(isPlaying = isPlaying) }
             }
 
+            override fun onTracksChanged(tracks: Tracks) {
+                val found = mutableListOf<SubtitleTrackOption>()
+                var activeId: String? = null
+                tracks.groups.forEachIndexed { gIdx, group ->
+                    if (group.type == C.TRACK_TYPE_TEXT) {
+                        for (tIdx in 0 until group.length) {
+                            if (!group.isTrackSupported(tIdx)) continue
+                            val fmt = group.getTrackFormat(tIdx)
+                            val langCode = fmt.language
+                            val langDisplay = langCode?.takeIf { it.isNotBlank() && it != "und" }?.let { code ->
+                                runCatching { Locale.forLanguageTag(code).getDisplayLanguage(Locale.getDefault()) }
+                                    .getOrNull()?.takeIf { it.isNotBlank() } ?: code.uppercase()
+                            }
+                            val label = fmt.label?.takeIf { it.isNotBlank() }
+                                ?: langDisplay
+                                ?: "Track ${found.size + 1}"
+                            val optId = "${gIdx}_$tIdx"
+                            found.add(
+                                SubtitleTrackOption(
+                                    id = optId,
+                                    label = label,
+                                    language = langCode,
+                                    groupIndex = gIdx,
+                                    trackIndex = tIdx
+                                )
+                            )
+                            if (group.isTrackSelected(tIdx)) {
+                                activeId = optId
+                            }
+                        }
+                    }
+                }
+                _uiState.update {
+                    it.copy(
+                        subtitleTracks = found,
+                        selectedSubtitleId = activeId,
+                        ccEnabled = activeId != null && !exoPlayer.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
+                    )
+                }
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
                     val state = _uiState.value
+                    if (state.loopVideo) {
+                        exoPlayer.seekTo(0L)
+                        exoPlayer.playWhenReady = true
+                        return
+                    }
                     if (state.hasNextInQueue) {
                         playQueueIndex(state.queueIndex + 1)
                         return
@@ -278,7 +342,9 @@ class PlayerController(
                 if (exoPlayer.isPlaying) {
                     initialStallTicks = 0
                     val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    val buf = exoPlayer.bufferedPosition.coerceAtLeast(pos)
                     _positionMs.value = pos
+                    _bufferedPositionMs.value = buf
                     val dur = exoPlayer.duration.coerceAtLeast(0L)
                     if (dur > 0L && _uiState.value.durationMs != dur) {
                         _uiState.update { it.copy(durationMs = dur) }
@@ -289,9 +355,11 @@ class PlayerController(
                         val skipAction = sponsorBlockHandler.checkPosition(pos)
                         if (skipAction != null) {
                             exoPlayer.seekTo(skipAction.toPositionMs)
+                            _positionMs.value = skipAction.toPositionMs
                             showSkipToast(skipAction.segment.category)
                         }
                     }
+                    delay(250L)
                 } else {
                     val st = _uiState.value
                     val stuckAtStart = !st.isOfflinePlayback &&
@@ -309,8 +377,8 @@ class PlayerController(
                     } else {
                         initialStallTicks = 0
                     }
+                    delay(1000L)
                 }
-                delay(1000L)
             }
         }
     }
@@ -553,6 +621,7 @@ class PlayerController(
         familyAttempts = 0
         sponsorBlockHandler.clear()
         _positionMs.value = 0L
+        _bufferedPositionMs.value = 0L
         _uiState.update { prev ->
             val updatedQueueIndex = if (keepQueue && prev.queueVideos.isNotEmpty()) {
                 val idx = prev.queueVideos.getOrNull(prev.queueIndex)?.takeIf { it.id == video.id }?.let { prev.queueIndex }
@@ -570,6 +639,9 @@ class PlayerController(
                 relatedLikes = emptyMap(),
                 selectedQuality = null,
                 audioOnlyMode = audioOnly,
+                subtitleTracks = emptyList(),
+                ccEnabled = false,
+                selectedSubtitleId = null,
                 dislikeCount = -1L,
                 rydLikes = -1L,
                 comments = emptyList(),
@@ -1037,6 +1109,44 @@ class PlayerController(
         }
     }
 
+    fun toggleLoopVideo() {
+        _uiState.update { it.copy(loopVideo = !it.loopVideo) }
+    }
+
+    fun selectSubtitleTrack(option: SubtitleTrackOption?) {
+        val paramsBuilder = exoPlayer.trackSelectionParameters.buildUpon()
+        if (option == null) {
+            paramsBuilder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            exoPlayer.trackSelectionParameters = paramsBuilder.build()
+            _uiState.update { it.copy(ccEnabled = false, selectedSubtitleId = null) }
+            return
+        }
+        val group = exoPlayer.currentTracks.groups.getOrNull(option.groupIndex) ?: return
+        paramsBuilder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex))
+        exoPlayer.trackSelectionParameters = paramsBuilder.build()
+        _uiState.update { it.copy(ccEnabled = true, selectedSubtitleId = option.id) }
+    }
+
+    fun toggleCaptions(): Boolean {
+        val state = _uiState.value
+        if (state.ccEnabled) {
+            selectSubtitleTrack(null)
+            return false
+        }
+        val preferred = state.subtitleTracks.firstOrNull {
+            it.language?.startsWith(Locale.getDefault().language, ignoreCase = true) == true
+        } ?: state.subtitleTracks.firstOrNull()
+        return if (preferred != null) {
+            selectSubtitleTrack(preferred)
+            true
+        } else {
+            false
+        }
+    }
+
     fun togglePlayPause() {
         if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
     }
@@ -1078,6 +1188,7 @@ class PlayerController(
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
         _positionMs.value = 0L
+        _bufferedPositionMs.value = 0L
         _uiState.value = PlayerUiState(originalAudioLocked = currentSettings.originalAudioLock)
     }
 
@@ -1093,6 +1204,7 @@ class PlayerController(
         exoPlayer.clearMediaItems()
         okHttpClient.dispatcher.cancelAll()
         _positionMs.value = 0L
+        _bufferedPositionMs.value = 0L
         _uiState.value = PlayerUiState(originalAudioLocked = currentSettings.originalAudioLock)
     }
 

@@ -31,7 +31,7 @@ class UpdateChecker(
     private val okHttpClient: OkHttpClient
 ) {
     companion object {
-        const val BUNDLED_EXTRACTOR_VERSION = "v0.27.1"
+        const val BUNDLED_EXTRACTOR_VERSION = "v0.27.2"
         private const val APP_LATEST_RELEASE_API =
             "https://api.github.com/repos/shadowrunner12/RedTube/releases/latest"
         private const val EXTRACTOR_LATEST_RELEASE_API =
