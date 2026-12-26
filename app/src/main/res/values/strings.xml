@@ -223,4 +223,8 @@
     <string name="view_all">View all</string>
     <string name="go_to_channel">Go to channel</string>
     <string name="more_options">More options</string>
+    <string name="autoplay_label">Autoplay</string>
+    <string name="chapters_short">Chapters</string>
+    <string name="double_tap_seconds">%1$d seconds</string>
+    <string name="seek_preview">Seek preview</string>
 </resources>

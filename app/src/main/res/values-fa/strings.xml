@@ -223,4 +223,8 @@
     <string name="view_all">مشاهده همه</string>
     <string name="go_to_channel">رفتن به کانال</string>
     <string name="more_options">گزینه‌های بیشتر</string>
+    <string name="autoplay_label">پخش خودکار</string>
+    <string name="chapters_short">فصل‌ها</string>
+    <string name="double_tap_seconds">%1$d ثانیه</string>
+    <string name="seek_preview">پیش‌نمایش</string>
 </resources>

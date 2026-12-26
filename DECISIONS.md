@@ -104,5 +104,12 @@
 - **Custom YouTube-style on-screen player controls (`YouTubePlayerControls.kt`)**:
   - Replaced default ExoPlayer controls with a custom auto-hiding Compose overlay featuring top-bar resolution pill (`1080p60`), speed pill (`1.0x`), real `CC` captions toggle & track picker (`onTracksChanged`), player settings gear sheet (Quality, Speed, Captions, Loop Video, Original Audio, Audio Only, PiP), translucent center Play/Pause/Previous/Next circles, timestamp / red `● LIVE` badge, inline green `Sponsor (Skipped)` undo label, and an interactive YouTube Red seekbar with colored SponsorBlock timeline segments, edge tick marks, and downward triangle marker.
 
+## v1.2.3
+- **Authentic YouTube Mobile Android Player UI/UX (2025/2026 redesign) — zero changes to playback/extraction logic**:
+  - **Storyboard seek-preview thumbnails (`Storyboard.kt`)**: Added read-only parsing of InnerTube `storyboards.playerStoryboardSpecRenderer.spec` and NewPipeExtractor `previewFrames` (`Frameset`) inside `runCatching`. While dragging the seekbar, a floating rounded 16:9 preview card (`136×76dp` portrait / `176×99dp` landscape) crops the exact sprite sheet cell via Coil 3's existing `ImageLoader` (clamping source rect against actual bitmap bounds), shows the active chapter title and timestamp pill, and gracefully falls back to timestamp-only when unavailable.
+  - **Clean center & top controls**: Removed Next/Previous/`-10s` clutter from single videos — Play/Pause now sits cleanly dead-center (Previous/Next appear only during active playlist/queue playback). Moved resolution & speed pills out of the top bar into the Settings gear sheet (`⚙`), added a YouTube-style compact Autoplay toggle switch, CC underline indicator, and landscape title/channel header.
+  - **Soft top/bottom gradients & landscape pill bar**: Replaced heavy full-screen pause dimming with subtle top/bottom scrims only. Added a larger circular fullscreen toggle button, inline clickable chapter chip (`• Chapter ›`) + Chapters sheet, chapter gap ticks on the seekbar, and a fullscreen bottom-left translucent quick-action pill bar (`Like`, `Dislike`, `Comments` sheet, `Save`, `Share`).
+  - **Refined YouTube gestures & RTL safety**: Locked the player timeline & controls to `LTR` (with BiDi-isolated titles/chapters), added portrait swipe-up (fullscreen) / swipe-down (minimize) and fullscreen center swipe-down (exit), compact side double-tap seek indicators (`« 10 seconds` / `10 seconds »`), top-center `2x ▶▶` hold-speed pill, and kept controls visible while scrubbing.
+
 
 

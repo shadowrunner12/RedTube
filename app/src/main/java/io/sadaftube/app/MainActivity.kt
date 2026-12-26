@@ -768,6 +768,9 @@ private fun SadafTubeRoot(
                         scope.launch { container.accountClient.setVideoLiked(videoId, liked) }
                     }
                 },
+                onToggleAutoplay = { enabled ->
+                    scope.launch { container.settingsRepository.setAutoplayNext(enabled) }
+                },
                 onSeekTo = { ms -> container.playerController.seekTo(ms) },
                 onLoadComments = { container.playerController.loadComments() },
                 onLoadMoreComments = { container.playerController.loadMoreComments() },

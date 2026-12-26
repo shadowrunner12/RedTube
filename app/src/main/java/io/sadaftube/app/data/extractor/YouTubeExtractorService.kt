@@ -901,6 +901,25 @@ class YouTubeExtractorService(
             .filterIsInstance<StreamInfoItem>()
             .mapNotNull { it.toVideoItem() }
 
+        val storyboard = runCatching {
+            val framesets = previewFrames.filter { it.urls.isNotEmpty() && it.frameWidth > 0 && it.frameHeight > 0 }
+            val chosen = framesets
+                .filter { it.frameWidth in 120..360 }
+                .maxByOrNull { it.frameWidth * it.frameHeight }
+                ?: framesets.maxByOrNull { it.frameWidth * it.frameHeight }
+            chosen?.let { fs ->
+                io.sadaftube.app.domain.model.StoryboardParser.fromFramesetData(
+                    urls = fs.urls,
+                    frameWidth = fs.frameWidth,
+                    frameHeight = fs.frameHeight,
+                    totalCount = fs.totalCount,
+                    framesPerPageX = fs.framesPerPageX,
+                    framesPerPageY = fs.framesPerPageY,
+                    durationPerFrameMs = fs.durationPerFrame.toLong()
+                )
+            }
+        }.getOrNull()
+
         return VideoStreamDetails(
             video = videoItem,
             description = description?.content ?: "",
@@ -911,7 +930,8 @@ class YouTubeExtractorService(
             audioStreams = audios,
             hlsUrl = hlsUrl?.takeIf { it.isNotBlank() },
             dashUrl = dashMpdUrl?.takeIf { it.isNotBlank() },
-            relatedVideos = related
+            relatedVideos = related,
+            storyboard = storyboard
         )
     }
 

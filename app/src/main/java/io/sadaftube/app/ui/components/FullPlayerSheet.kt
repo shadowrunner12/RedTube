@@ -152,6 +152,7 @@ fun FullPlayerOverlay(
     onOpenSettings: () -> Unit,
     onSignIn: (() -> Unit)? = null,
     onToggleLike: ((String, Boolean) -> Unit)? = null,
+    onToggleAutoplay: (Boolean) -> Unit = {},
     onSeekTo: (Long) -> Unit = {},
     onLoadComments: () -> Unit = {},
     onLoadMoreComments: () -> Unit = {},
@@ -170,18 +171,56 @@ fun FullPlayerOverlay(
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showCaptionsSheet by remember { mutableStateOf(false) }
     var showPlayerSettingsSheet by remember { mutableStateOf(false) }
+    var showChaptersSheet by remember { mutableStateOf(false) }
+    var showLandscapeCommentsSheet by remember { mutableStateOf(false) }
     var showPlaylistSheet by remember { mutableStateOf(false) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
     var gestureFeedback by remember { mutableStateOf<String?>(null) }
+    var holdSpeedLabel by remember { mutableStateOf<String?>(null) }
+    var doubleTapSide by remember { mutableStateOf<Int?>(null) }
+    var doubleTapTotalSeconds by remember { mutableIntStateOf(0) }
+    var isScrubbing by remember { mutableStateOf(false) }
+    var isLiked by remember(video.id) { mutableStateOf(false) }
     var controlsVisible by remember(video.id) { mutableStateOf(true) }
     var controlsInteractionTick by remember { mutableIntStateOf(0) }
 
-    // Auto-hide controls 3.5s after last interaction while actively playing
-    androidx.compose.runtime.LaunchedEffect(controlsVisible, state.isPlaying, state.isBuffering, state.isLoading, controlsInteractionTick) {
-        if (controlsVisible && state.isPlaying && !state.isBuffering && !state.isLoading) {
+    val description = state.streamDetails?.description.orEmpty().trim()
+    val chapters = remember(description, video.id, state.streamDetails?.video?.durationSeconds) {
+        ChapterParser.parse(description, state.streamDetails?.video?.durationSeconds ?: -1L)
+    }
+    val baseLikes = (state.streamDetails?.likeCount ?: -1L).takeIf { it >= 0 } ?: state.rydLikes
+    val displayLikes = if (baseLikes >= 0) baseLikes + if (isLiked) 1 else 0 else -1L
+
+    fun shareCurrentVideo() {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, video.watchUrl)
+        }
+        context.startActivity(Intent.createChooser(sendIntent, null))
+    }
+
+    // Auto-hide controls 3.5s after last interaction while actively playing (never while scrubbing)
+    androidx.compose.runtime.LaunchedEffect(
+        controlsVisible,
+        state.isPlaying,
+        state.isBuffering,
+        state.isLoading,
+        isScrubbing,
+        controlsInteractionTick
+    ) {
+        if (controlsVisible && state.isPlaying && !state.isBuffering && !state.isLoading && !isScrubbing) {
             delay(3500L)
             controlsVisible = false
+        }
+    }
+
+    // Auto-clear double-tap seek indicator after 750ms
+    androidx.compose.runtime.LaunchedEffect(doubleTapSide, doubleTapTotalSeconds) {
+        if (doubleTapSide != null) {
+            delay(750L)
+            doubleTapSide = null
+            doubleTapTotalSeconds = 0
         }
     }
 
@@ -198,10 +237,6 @@ fun FullPlayerOverlay(
         }
         else -> stringResource(R.string.auto_quality)
     }
-
-    val hasNextAction = state.hasNextInQueue ||
-        state.relatedVideos.isNotEmpty() ||
-        state.streamDetails?.relatedVideos?.isNotEmpty() == true
 
     fun showTransientGesture(label: String) {
         gestureFeedback = label
@@ -276,7 +311,8 @@ fun FullPlayerOverlay(
                     )
                 }
 
-                // Gesture layer (tap toggles controls, double-tap seeks, hold = 2x speed/rewind, vertical drag = brightness/volume)
+                // Gesture layer (tap toggles controls, double-tap seeks, hold = 2x speed/rewind,
+                // portrait swipe up/down = fullscreen/minimize, fullscreen side drag = brightness/volume)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -294,10 +330,10 @@ fun FullPlayerOverlay(
                                         wasPlaying = exoPlayer.playWhenReady
                                         if (rightSide) {
                                             exoPlayer.setPlaybackSpeed(2f)
-                                            gestureFeedback = "2x \u25B6\u25B6"
+                                            holdSpeedLabel = "2x \u25B6\u25B6"
                                         } else {
                                             exoPlayer.playWhenReady = false
-                                            gestureFeedback = "\u25C0\u25C0 2x"
+                                            holdSpeedLabel = "\u25C0\u25C0 2x"
                                             while (true) {
                                                 val target = (exoPlayer.currentPosition - 500L).coerceAtLeast(0L)
                                                 exoPlayer.seekTo(target)
@@ -311,7 +347,7 @@ fun FullPlayerOverlay(
                                     if (holding) {
                                         if (rightSide) exoPlayer.setPlaybackSpeed(prevSpeed)
                                         else exoPlayer.playWhenReady = wasPlaying
-                                        gestureFeedback = null
+                                        holdSpeedLabel = null
                                     }
                                 },
                                 onTap = {
@@ -321,25 +357,61 @@ fun FullPlayerOverlay(
                                 onDoubleTap = { offset ->
                                     val seekSec = settings.doubleTapSeekSeconds
                                     val isRightHalf = offset.x >= size.width / 2f
+                                    val side = if (isRightHalf) 1 else -1
+                                    if (doubleTapSide == side) {
+                                        doubleTapTotalSeconds += seekSec
+                                    } else {
+                                        doubleTapSide = side
+                                        doubleTapTotalSeconds = seekSec
+                                    }
                                     if (isRightHalf) {
                                         onSeekBy(seekSec * 1000L)
-                                        showTransientGesture(context.getString(R.string.seek_seconds_forward, seekSec))
                                     } else {
                                         onSeekBy(-seekSec * 1000L)
-                                        showTransientGesture(context.getString(R.string.seek_seconds_backward, seekSec))
                                     }
                                     controlsInteractionTick++
                                 }
                             )
                         }
-                        .pointerInput(video.id) {
+                        .pointerInput(video.id, state.isFullscreen) {
                             var dragX = 0f
+                            var totalDragY = 0f
+                            var swipeHandled = false
                             detectVerticalDragGestures(
-                                onDragStart = { offset -> dragX = offset.x },
+                                onDragStart = { offset ->
+                                    dragX = offset.x
+                                    totalDragY = 0f
+                                    swipeHandled = false
+                                },
                                 onVerticalDrag = { change, dragAmount ->
                                     change.consume()
+                                    totalDragY += dragAmount
+                                    val thresholdPx = 110f
+                                    if (!state.isFullscreen) {
+                                        // Classic YouTube portrait gestures: swipe up -> fullscreen, swipe down -> minimize
+                                        if (!swipeHandled && totalDragY < -thresholdPx) {
+                                            swipeHandled = true
+                                            onToggleFullscreen()
+                                        } else if (!swipeHandled && totalDragY > thresholdPx) {
+                                            swipeHandled = true
+                                            onMinimize()
+                                        }
+                                        return@detectVerticalDragGestures
+                                    }
+
+                                    // Fullscreen center band: swipe down exits fullscreen back to portrait
+                                    val widthF = size.width.coerceAtLeast(1).toFloat()
+                                    val inCenterBand = dragX > widthF * 0.30f && dragX < widthF * 0.70f
+                                    if (inCenterBand) {
+                                        if (!swipeHandled && totalDragY > thresholdPx) {
+                                            swipeHandled = true
+                                            onToggleFullscreen()
+                                        }
+                                        return@detectVerticalDragGestures
+                                    }
+
                                     val deltaFraction = -dragAmount / size.height.coerceAtLeast(1)
-                                    if (dragX < size.width / 2f) {
+                                    if (dragX < widthF / 2f) {
                                         val activity = context as? Activity
                                         val window = activity?.window
                                         if (window != null) {
@@ -372,31 +444,60 @@ fun FullPlayerOverlay(
                         }
                 )
 
-                // Custom YouTube-style overlay controls matching attached screenshot
+                // Compact side double-tap seek indicator (YouTube Android style)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = doubleTapSide != null,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(if (doubleTapSide == -1) Alignment.CenterStart else Alignment.CenterEnd)
+                        .padding(horizontal = if (state.isFullscreen) 48.dp else 20.dp)
+                ) {
+                    val label = if (doubleTapSide == -1) {
+                        "\u00AB ${stringResource(R.string.double_tap_seconds, doubleTapTotalSeconds)}"
+                    } else {
+                        "${stringResource(R.string.double_tap_seconds, doubleTapTotalSeconds)} \u00BB"
+                    }
+                    Text(
+                        text = label,
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(Color.Black.copy(alpha = 0.58f))
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
+
+                // Custom YouTube-style overlay controls
                 YouTubePlayerControlsOverlay(
                     visible = controlsVisible,
                     isPlaying = state.isPlaying,
                     isBuffering = state.isLoading || state.isBuffering,
                     isLive = video.isLive || state.streamDetails?.video?.isLive == true,
                     isFullscreen = state.isFullscreen,
-                    qualityLabel = activeQualityPillLabel,
-                    speedLabel = "${state.playbackSpeed}x",
+                    videoTitle = video.title,
+                    channelName = video.channelName,
                     ccEnabled = state.ccEnabled,
+                    autoplayEnabled = settings.autoplayNext,
+                    hasActiveQueue = state.hasActiveQueue,
                     hasPreviousInQueue = state.hasPreviousInQueue,
-                    hasNextAction = hasNextAction,
+                    hasNextInQueue = state.hasNextInQueue,
                     positionMsFlow = positionMsFlow,
                     bufferedPositionMsFlow = bufferedPositionMsFlow,
                     durationMs = state.durationMs,
+                    storyboard = state.streamDetails?.storyboard,
+                    chapters = chapters,
                     sponsorSegments = state.sponsorSegments,
                     lastSkippedCategory = state.lastSkippedCategory,
+                    isLiked = isLiked,
+                    likeCount = displayLikes,
+                    showDislikes = settings.showDislikes,
+                    dislikeCount = state.dislikeCount,
                     onMinimize = onMinimize,
-                    onQualityClick = {
+                    onToggleAutoplay = {
                         controlsInteractionTick++
-                        showQualitySheet = true
-                    },
-                    onSpeedClick = {
-                        controlsInteractionTick++
-                        showSpeedSheet = true
+                        onToggleAutoplay(!settings.autoplayNext)
                     },
                     onCaptionsClick = {
                         controlsInteractionTick++
@@ -424,12 +525,11 @@ fun FullPlayerOverlay(
                         controlsInteractionTick++
                         onTogglePlayPause()
                     },
-                    onPreviousOrRewind = {
+                    onPreviousInQueue = {
                         controlsInteractionTick++
-                        if (state.hasPreviousInQueue) onPreviousTrack()
-                        else onSeekBy(-settings.doubleTapSeekSeconds * 1000L)
+                        onPreviousTrack()
                     },
-                    onNext = {
+                    onNextInQueue = {
                         controlsInteractionTick++
                         onNextTrack()
                     },
@@ -440,10 +540,57 @@ fun FullPlayerOverlay(
                     onUndoSponsorSkip = {
                         controlsInteractionTick++
                         onUndoSponsorSkip()
+                    },
+                    onChaptersClick = {
+                        controlsInteractionTick++
+                        showChaptersSheet = true
+                    },
+                    onLikeClick = {
+                        controlsInteractionTick++
+                        isLiked = !isLiked
+                        onToggleLike?.invoke(video.id, isLiked)
+                    },
+                    onCommentsClick = {
+                        controlsInteractionTick++
+                        if (!state.commentsLoaded) onLoadComments()
+                        showLandscapeCommentsSheet = true
+                    },
+                    onSaveClick = {
+                        controlsInteractionTick++
+                        showPlaylistSheet = true
+                    },
+                    onShareClick = {
+                        controlsInteractionTick++
+                        shareCurrentVideo()
+                    },
+                    onScrubStateChange = { scrubbing ->
+                        isScrubbing = scrubbing
+                        if (scrubbing) controlsVisible = true
+                        controlsInteractionTick++
                     }
                 )
 
-                // Gesture feedback HUD
+                // Top-center compact "2x ▶▶" speed-hold pill (YouTube style, never blocks center frame)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = holdSpeedLabel != null,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = if (state.isFullscreen) 18.dp else 10.dp)
+                ) {
+                    Text(
+                        text = holdSpeedLabel.orEmpty(),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.76f))
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
+
+                // Brightness / Volume gesture feedback HUD
                 androidx.compose.animation.AnimatedVisibility(
                     visible = gestureFeedback != null,
                     enter = fadeIn(),
@@ -472,10 +619,6 @@ fun FullPlayerOverlay(
                         modifier = Modifier.weight(1f)
                     )
                 } else {
-                    val description = state.streamDetails?.description.orEmpty().trim()
-                    val chapters = remember(description, video.id) {
-                        ChapterParser.parse(description, state.streamDetails?.video?.durationSeconds ?: -1L)
-                    }
                     var descriptionExpanded by remember(video.id) { mutableStateOf(false) }
                     var commentsExpanded by remember(video.id) { mutableStateOf(false) }
                     var queueExpanded by remember { mutableStateOf(false) }
@@ -784,8 +927,7 @@ fun FullPlayerOverlay(
 
                                 Spacer(modifier = Modifier.height(12.dp))
 
-                                // YouTube-style pill action bar (Segmented Like|Dislike, Share, Download, Save, Quality, Speed, Audio, Web)
-                                var isLiked by remember(video.id) { mutableStateOf(false) }
+                                // YouTube-style pill action bar (Segmented Like|Dislike, Share, Download, Save, Quality, Speed, Audio, Loop, PiP)
                                 val pillBg = MaterialTheme.colorScheme.surfaceContainerHigh
                                 val pillFg = MaterialTheme.colorScheme.onSurface
                                 Row(
@@ -793,8 +935,6 @@ fun FullPlayerOverlay(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.horizontalScroll(rememberScrollState())
                                 ) {
-                                    val baseLikes = (state.streamDetails?.likeCount ?: -1L).takeIf { it >= 0 } ?: state.rydLikes
-                                    val displayLikes = if (baseLikes >= 0) baseLikes + if (isLiked) 1 else 0 else -1L
                                     // Segmented Like | Dislike pill
                                     Surface(
                                         shape = CircleShape,
@@ -1365,6 +1505,23 @@ fun FullPlayerOverlay(
                     )
                 }
             )
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.sleep_timer)) },
+                supportingContent = {
+                    val remainingMin = if (state.sleepTimerEndMs > System.currentTimeMillis()) {
+                        ((state.sleepTimerEndMs - System.currentTimeMillis()) / 60_000L).toInt().coerceAtLeast(1)
+                    } else 0
+                    Text(
+                        if (remainingMin > 0) stringResource(R.string.sleep_timer_minutes, remainingMin)
+                        else stringResource(R.string.sleep_timer_off)
+                    )
+                },
+                leadingContent = { Icon(Icons.Rounded.Speed, contentDescription = null) },
+                modifier = Modifier.clickable {
+                    showPlayerSettingsSheet = false
+                    showSpeedSheet = true
+                }
+            )
             if (onEnterPip != null) {
                 ListItem(
                     headlineContent = { Text(stringResource(R.string.pip)) },
@@ -1454,6 +1611,114 @@ fun FullPlayerOverlay(
                         showPlaylistSheet = false
                     }
                 )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+
+    if (showChaptersSheet && chapters.isNotEmpty()) {
+        ModalBottomSheet(onDismissRequest = { showChaptersSheet = false }) {
+            Text(
+                text = stringResource(R.string.chapters_label, chapters.size),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+            )
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(340.dp)
+            ) {
+                items(chapters, key = { it.startMs }) { chapter ->
+                    ListItem(
+                        headlineContent = {
+                            Text(
+                                text = BidiUtils.isolate(chapter.title),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        leadingContent = {
+                            Text(
+                                text = BidiUtils.ltr(ChapterParser.format(chapter.startMs)),
+                                color = YouTubeRed,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        },
+                        modifier = Modifier.clickable {
+                            onSeekTo(chapter.startMs)
+                            showChaptersSheet = false
+                        }
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+
+    if (showLandscapeCommentsSheet) {
+        ModalBottomSheet(onDismissRequest = { showLandscapeCommentsSheet = false }) {
+            Text(
+                text = stringResource(R.string.comments_label),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+            )
+            when {
+                state.commentsLoading && state.comments.isEmpty() -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                    }
+                }
+                state.commentsDisabled -> {
+                    Text(
+                        text = stringResource(R.string.comments_disabled),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 20.dp)
+                    )
+                }
+                state.commentsError -> {
+                    Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+                        Text(
+                            text = stringResource(R.string.comments_failed),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        TextButton(onClick = onLoadComments) { Text(stringResource(R.string.retry)) }
+                    }
+                }
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(360.dp)
+                    ) {
+                        itemsIndexed(state.comments, key = { idx, c -> "ls-$idx-${c.id}" }) { _, comment ->
+                            CommentRow(
+                                comment = comment,
+                                liked = comment.id in state.likedComments,
+                                canLike = comment.id in state.likeableComments,
+                                onLike = { onLikeComment(comment.id) }
+                            )
+                        }
+                        if (state.commentsNextPage != null && state.comments.isNotEmpty()) {
+                            item(key = "ls_comments_more") {
+                                if (state.commentsLoading) {
+                                    CircularProgressIndicator(modifier = Modifier.padding(16.dp).size(24.dp))
+                                } else {
+                                    TextButton(
+                                        onClick = onLoadMoreComments,
+                                        modifier = Modifier.padding(horizontal = 8.dp)
+                                    ) { Text(stringResource(R.string.load_more_comments)) }
+                                }
+                            }
+                        }
+                    }
+                }
             }
             Spacer(modifier = Modifier.height(16.dp))
         }

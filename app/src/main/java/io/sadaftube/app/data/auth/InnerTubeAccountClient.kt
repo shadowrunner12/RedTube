@@ -260,6 +260,16 @@ class InnerTubeAccountClient(
                 isLive = isLive
             )
 
+            val storyboard = runCatching {
+                val spec = (root["storyboards"] as? JsonObject)
+                    ?.get("playerStoryboardSpecRenderer")
+                    ?.let { it as? JsonObject }
+                    ?.get("spec")
+                    ?.jsonPrimitive
+                    ?.contentOrNull
+                io.sadaftube.app.domain.model.StoryboardParser.parse(spec)
+            }.getOrNull()
+
             return VideoStreamDetails(
                 video = video,
                 description = description,
@@ -267,7 +277,8 @@ class InnerTubeAccountClient(
                 videoOnlyStreams = videoOnly,
                 audioStreams = audios,
                 hlsUrl = hlsUrl,
-                dashUrl = dashUrl
+                dashUrl = dashUrl,
+                storyboard = storyboard
             )
         }
 
