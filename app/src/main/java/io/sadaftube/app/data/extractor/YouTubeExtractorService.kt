@@ -818,6 +818,12 @@ class YouTubeExtractorService(
         val id = extractVideoId(url) ?: id
         val bestThumb = thumbnails.maxByOrNull { it.width }?.url ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
         val avatar = uploaderAvatars.maxByOrNull { it.width }?.url
+        val resolvedUploadDate = textualUploadDate?.takeIf { it.isNotBlank() }
+            ?: runCatching {
+                val odt = uploadDate?.offsetDateTime() ?: return@runCatching ""
+                java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy", java.util.Locale.ENGLISH)
+                    .format(odt)
+            }.getOrDefault("")
         val videoItem = VideoItem(
             id = id,
             title = name ?: "",
@@ -828,7 +834,7 @@ class YouTubeExtractorService(
             thumbnailUrl = bestThumb,
             durationSeconds = duration,
             viewCount = viewCount,
-            uploadDate = textualUploadDate ?: "",
+            uploadDate = resolvedUploadDate,
             isShort = isShortFormContent,
             isLive = streamType == StreamType.LIVE_STREAM || streamType == StreamType.AUDIO_LIVE_STREAM
         )

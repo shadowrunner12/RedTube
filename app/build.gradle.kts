@@ -34,8 +34,8 @@ val versionProps = Properties().apply {
         file.inputStream().use { load(it) }
     }
 }
-val appVersionCode = versionProps.getProperty("VERSION_CODE")?.trim()?.toIntOrNull() ?: 26
-val appVersionName = versionProps.getProperty("VERSION_NAME")?.trim()?.takeIf { it.isNotBlank() } ?: "1.2.3"
+val appVersionCode = versionProps.getProperty("VERSION_CODE")?.trim()?.toIntOrNull() ?: 27
+val appVersionName = versionProps.getProperty("VERSION_NAME")?.trim()?.takeIf { it.isNotBlank() } ?: "1.2.4"
 
 android {
     namespace = "io.sadaftube.app"

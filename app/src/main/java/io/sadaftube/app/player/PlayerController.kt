@@ -123,10 +123,15 @@ class PlayerController(
     private val watchNextMetaFallback: (suspend (String) -> io.sadaftube.app.data.auth.WatchNextMeta)? = null,
     private val commentClient: io.sadaftube.app.data.auth.InnerTubeCommentClient? = null,
     private val isSignedIn: () -> Boolean = { false },
+    private val onReportWatchStart: (suspend (String) -> io.sadaftube.app.data.auth.PlaybackTrackingInfo?)? = null,
+    private val onReportWatchProgress: (suspend (io.sadaftube.app.data.auth.PlaybackTrackingInfo, Long, Long) -> Unit)? = null,
     private val onResetNetworkState: (() -> Unit)? = null,
     private val onRotateNetworkFamily: (() -> String)? = null
 ) {
     private var commentToolkit: io.sadaftube.app.data.auth.CommentToolkit? = null
+    private var activeWatchTracking: io.sadaftube.app.data.auth.PlaybackTrackingInfo? = null
+    private var watchTrackingVideoId: String? = null
+    private var lastWatchtimePingPosSec: Long = -1L
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -359,6 +364,36 @@ class PlayerController(
                             showSkipToast(skipAction.segment.category)
                         }
                     }
+
+                    // Sync watch history & progress to signed-in YouTube account (skipped in Guest/Incognito/offline)
+                    val curState = _uiState.value
+                    val curVid = curState.currentVideo
+                    if (curVid != null && !curState.isOfflinePlayback && !currentSettings.incognitoMode && isSignedIn()) {
+                        if (watchTrackingVideoId != curVid.id && onReportWatchStart != null) {
+                            watchTrackingVideoId = curVid.id
+                            activeWatchTracking = null
+                            lastWatchtimePingPosSec = -1L
+                            val vidId = curVid.id
+                            launch(Dispatchers.IO) {
+                                val info = runCatching { onReportWatchStart.invoke(vidId) }.getOrNull()
+                                if (info != null && watchTrackingVideoId == vidId) {
+                                    activeWatchTracking = info
+                                }
+                            }
+                        } else {
+                            val tracking = activeWatchTracking
+                            val posSec = pos / 1000L
+                            if (tracking != null && tracking.videoId == curVid.id && onReportWatchProgress != null &&
+                                posSec >= 10L && (lastWatchtimePingPosSec < 0L || kotlin.math.abs(posSec - lastWatchtimePingPosSec) >= 25L)
+                            ) {
+                                lastWatchtimePingPosSec = posSec
+                                val durSec = (dur / 1000L).coerceAtLeast(curVid.durationSeconds.coerceAtLeast(0L))
+                                launch(Dispatchers.IO) {
+                                    runCatching { onReportWatchProgress.invoke(tracking, posSec, durSec) }
+                                }
+                            }
+                        }
+                    }
                     delay(250L)
                 } else {
                     val st = _uiState.value
@@ -479,15 +514,16 @@ class PlayerController(
 
         _uiState.update { state ->
             if (state.currentVideo?.id != video.id) return@update state
-            val enrichedVideo = if (state.currentVideo.channelAvatarUrl.isNullOrBlank() && !meta?.channelAvatarUrl.isNullOrBlank()) {
-                state.currentVideo.copy(channelAvatarUrl = meta?.channelAvatarUrl)
-            } else {
-                state.currentVideo
-            }
+            val metaDate = meta?.publishDate?.takeIf { it.isNotBlank() } ?: meta?.relativeDate.orEmpty()
+            val enrichedVideo = state.currentVideo.copy(
+                channelAvatarUrl = state.currentVideo.channelAvatarUrl?.takeIf { it.isNotBlank() } ?: meta?.channelAvatarUrl,
+                uploadDate = state.currentVideo.uploadDate.ifBlank { metaDate }
+            )
             val enrichedDetails = state.streamDetails?.let { det ->
                 det.copy(
                     video = enrichedVideo,
-                    likeCount = if (det.likeCount >= 0) det.likeCount else (meta?.likeCount ?: -1L)
+                    likeCount = if (det.likeCount >= 0) det.likeCount else (meta?.likeCount ?: -1L),
+                    subscriberCount = if (det.subscriberCount >= 0) det.subscriberCount else (meta?.subscriberCount ?: -1L)
                 )
             }
             state.copy(
@@ -619,6 +655,9 @@ class PlayerController(
         autoRefreshedVideoId = null
         familyVideoId = video.id
         familyAttempts = 0
+        watchTrackingVideoId = null
+        activeWatchTracking = null
+        lastWatchtimePingPosSec = -1L
         sponsorBlockHandler.clear()
         _positionMs.value = 0L
         _bufferedPositionMs.value = 0L
@@ -706,7 +745,8 @@ class PlayerController(
             val result = extractorService.getVideoDetails(video.id)
             result.onSuccess { details ->
                 val mergedVideo = details.video.copy(
-                    channelAvatarUrl = details.video.channelAvatarUrl ?: _uiState.value.currentVideo?.channelAvatarUrl
+                    channelAvatarUrl = details.video.channelAvatarUrl ?: _uiState.value.currentVideo?.channelAvatarUrl,
+                    uploadDate = details.video.uploadDate.ifBlank { _uiState.value.currentVideo?.uploadDate.orEmpty() }
                 )
                 val mergedDetails = details.copy(video = mergedVideo)
                 _uiState.update {

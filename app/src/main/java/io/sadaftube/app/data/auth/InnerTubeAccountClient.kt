@@ -33,7 +33,18 @@ data class AccountProfile(
 data class WatchNextMeta(
     val relatedVideos: List<VideoItem> = emptyList(),
     val likeCount: Long = -1L,
-    val channelAvatarUrl: String? = null
+    val channelAvatarUrl: String? = null,
+    val publishDate: String = "",
+    val relativeDate: String = "",
+    val subscriberCount: Long = -1L
+)
+
+data class PlaybackTrackingInfo(
+    val videoId: String,
+    val playbackUrl: String,
+    val watchtimeUrl: String?,
+    val cpn: String,
+    val startedAtMs: Long = System.currentTimeMillis()
 )
 
 /**
@@ -247,6 +258,11 @@ class InnerTubeAccountClient(
             val thumb = vd?.get("thumbnail")?.jsonObject?.get("thumbnails")?.jsonArray
                 ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
                 ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+            val microformat = (root["microformat"] as? JsonObject)
+                ?.get("playerMicroformatRenderer") as? JsonObject
+            val rawPublishDate = microformat?.get("publishDate")?.jsonPrimitive?.contentOrNull
+                ?: microformat?.get("uploadDate")?.jsonPrimitive?.contentOrNull
+            val formattedPublishDate = if (isLive) "" else formatIsoDate(rawPublishDate)
 
             val video = VideoItem(
                 id = videoId,
@@ -257,6 +273,7 @@ class InnerTubeAccountClient(
                 thumbnailUrl = thumb,
                 durationSeconds = if (isLive) -1L else lengthSec,
                 viewCount = viewCount,
+                uploadDate = formattedPublishDate,
                 isLive = isLive
             )
 
@@ -529,6 +546,70 @@ class InnerTubeAccountClient(
                 3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
                 else -> -1L
             }
+        }
+
+        private val ISO_MONTH_NAMES = listOf(
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+            "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+        )
+
+        /** Formats `"2026-12-14"` or ISO-8601 date strings into `"Dec 14, 2026"`; leaves human text untouched. */
+        internal fun formatIsoDate(raw: String?): String {
+            val text = raw?.trim().orEmpty()
+            if (text.isEmpty()) return ""
+            val m = Regex("""^(\d{4})-(\d{2})-(\d{2})""").find(text) ?: return text
+            val year = m.groupValues[1]
+            val month = m.groupValues[2].toIntOrNull() ?: return text
+            val day = m.groupValues[3].toIntOrNull() ?: return text
+            if (month !in 1..12 || day !in 1..31) return text
+            return "${ISO_MONTH_NAMES[month - 1]} $day, $year"
+        }
+
+        /** Parses `"1.23M subscribers"` or `"420K subscribers"` into a raw count, or -1 if absent. */
+        internal fun parseSubscriberCount(text: String?): Long {
+            if (text.isNullOrBlank()) return -1L
+            val m = Regex("""([\d.,]+)\s*([KMB])?""", RegexOption.IGNORE_CASE).find(text) ?: return -1L
+            val num = m.groupValues[1]
+            val mult = when (m.groupValues[2].uppercase()) {
+                "K" -> 1_000.0
+                "M" -> 1_000_000.0
+                "B" -> 1_000_000_000.0
+                else -> 1.0
+            }
+            val parsed = if (mult == 1.0) num.replace(",", "").replace(".", "").toDoubleOrNull()
+            else num.replace(",", "").toDoubleOrNull()
+            return parsed?.let { (it * mult).toLong() } ?: -1L
+        }
+
+        /** Builds a YouTube videostats playback/watchtime URL from `playbackTracking.*.baseUrl`. */
+        internal fun buildVideostatsUrl(
+            baseUrl: String,
+            cpn: String,
+            currentTimeSec: Long,
+            elapsedRealSec: Long,
+            durationSec: Long = 0L,
+            isWatchtime: Boolean = false
+        ): String? {
+            val clean = baseUrl.trim()
+            if (!clean.startsWith("https://") || !clean.contains("youtube.com/")) return null
+            val sep = if (clean.contains("?")) "&" else "?"
+            val params = buildList {
+                add("ver=2")
+                add("ns=yt")
+                add("el=detailpage")
+                add("cpn=$cpn")
+                add("cmt=${currentTimeSec.coerceAtLeast(0L)}")
+                add("rt=${elapsedRealSec.coerceAtLeast(1L)}")
+                add("fmt=18")
+                if (durationSec > 0L) add("len=$durationSec")
+                if (isWatchtime) {
+                    add("st=0")
+                    add("et=${currentTimeSec.coerceAtLeast(0L)}")
+                    add("state=playing")
+                    add("final=0")
+                }
+            }
+            return "$clean$sep${params.joinToString("&")}"
         }
     }
 
@@ -1173,9 +1254,150 @@ class InnerTubeAccountClient(
                 val ownerRenderer = root?.let { findObjectByKey(it, "videoOwnerRenderer") }
                 val avatar = ownerRenderer?.get("thumbnail")?.jsonObject?.get("thumbnails")?.jsonArray
                     ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
-                WatchNextMeta(relatedVideos = videos, channelAvatarUrl = avatar)
+                val subText = ownerRenderer?.get("subscriberCountText")?.let { readText(it) }
+                val subscriberCount = parseSubscriberCount(subText)
+                val primaryInfo = root?.let { findObjectByKey(it, "videoPrimaryInfoRenderer") }
+                val publishDate = primaryInfo?.get("dateText")?.let { readText(it) }.orEmpty()
+                val relativeDate = primaryInfo?.get("relativeDateText")?.let { readText(it) }.orEmpty()
+                WatchNextMeta(
+                    relatedVideos = videos,
+                    channelAvatarUrl = avatar,
+                    publishDate = publishDate,
+                    relativeDate = relativeDate,
+                    subscriberCount = subscriberCount
+                )
             }
         }.getOrDefault(WatchNextMeta())
+    }
+
+    /**
+     * Reports playback start to the signed-in YouTube account via `playbackTracking.videostatsPlaybackUrl`
+     * so watched videos appear in the user's YouTube Watch History across devices.
+     * Strictly isolated from stream extraction and playback; never called in Guest or Incognito mode.
+     */
+    suspend fun reportPlaybackStart(videoId: String): PlaybackTrackingInfo? = withContext(Dispatchers.IO) {
+        val current = sessionStore.session.value ?: return@withContext null
+        if (current.cookieHeader.isBlank()) return@withContext null
+
+        val trackingClient = okHttpClient.newBuilder()
+            .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+
+        runCatching {
+            val payload = """
+                {
+                  "context": {
+                    "client": {
+                      "clientName": "WEB",
+                      "clientVersion": "$WEB_CLIENT_VERSION",
+                      "hl": "en",
+                      "gl": "US"
+                    }
+                  },
+                  "videoId": "$videoId"
+                }
+            """.trimIndent()
+            val authHeader = buildFullAuthHeader(current.cookieHeader, current.sapisid)
+            val playerReq = Request.Builder()
+                .url(PLAYER_URL)
+                .post(payload.toRequestBody(JSON_MEDIA))
+                .header("User-Agent", OkHttpDownloader.USER_AGENT)
+                .header("Origin", ORIGIN)
+                .header("Referer", "$ORIGIN/watch?v=$videoId")
+                .header("Cookie", current.cookieHeader)
+                .header("Authorization", authHeader)
+                .header("X-Origin", ORIGIN)
+                .header("X-Goog-AuthUser", "0")
+                .header("X-Youtube-Client-Name", "1")
+                .header("X-Youtube-Client-Version", WEB_CLIENT_VERSION)
+                .build()
+
+            val body = trackingClient.newCall(playerReq).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                resp.body?.string()
+            } ?: return@runCatching null
+
+            val root = Json.parseToJsonElement(body) as? JsonObject ?: return@runCatching null
+            val pt = root["playbackTracking"] as? JsonObject ?: return@runCatching null
+            val playbackBase = (pt["videostatsPlaybackUrl"] as? JsonObject)
+                ?.get("baseUrl")?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() } ?: return@runCatching null
+            val watchtimeBase = (pt["videostatsWatchtimeUrl"] as? JsonObject)
+                ?.get("baseUrl")?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() }
+            val cpn = randomNonce(16)
+            val startUrl = buildVideostatsUrl(
+                baseUrl = playbackBase,
+                cpn = cpn,
+                currentTimeSec = 0L,
+                elapsedRealSec = 1L,
+                isWatchtime = false
+            ) ?: return@runCatching null
+
+            val pingReq = Request.Builder()
+                .url(startUrl)
+                .get()
+                .header("User-Agent", OkHttpDownloader.USER_AGENT)
+                .header("Origin", ORIGIN)
+                .header("Referer", "$ORIGIN/watch?v=$videoId")
+                .header("Cookie", current.cookieHeader)
+                .header("Authorization", authHeader)
+                .header("X-Origin", ORIGIN)
+                .header("X-Goog-AuthUser", "0")
+                .build()
+            trackingClient.newCall(pingReq).execute().close()
+
+            PlaybackTrackingInfo(
+                videoId = videoId,
+                playbackUrl = playbackBase,
+                watchtimeUrl = watchtimeBase,
+                cpn = cpn
+            )
+        }.getOrNull()
+    }
+
+    /** Sends periodic watch-progress pings so YouTube updates the red resume bar in the official app. */
+    suspend fun reportWatchProgress(
+        tracking: PlaybackTrackingInfo,
+        positionSec: Long,
+        durationSec: Long
+    ) = withContext(Dispatchers.IO) {
+        val current = sessionStore.session.value ?: return@withContext
+        val watchtimeBase = tracking.watchtimeUrl?.takeIf { it.isNotBlank() } ?: return@withContext
+        if (current.cookieHeader.isBlank()) return@withContext
+
+        val elapsed = ((System.currentTimeMillis() - tracking.startedAtMs) / 1000L).coerceAtLeast(1L)
+        val url = buildVideostatsUrl(
+            baseUrl = watchtimeBase,
+            cpn = tracking.cpn,
+            currentTimeSec = positionSec,
+            elapsedRealSec = elapsed,
+            durationSec = durationSec,
+            isWatchtime = true
+        ) ?: return@withContext
+
+        val trackingClient = okHttpClient.newBuilder()
+            .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+
+        runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .get()
+                .header("User-Agent", OkHttpDownloader.USER_AGENT)
+                .header("Origin", ORIGIN)
+                .header("Referer", "$ORIGIN/watch?v=${tracking.videoId}")
+                .header("Cookie", current.cookieHeader)
+                .header("Authorization", buildFullAuthHeader(current.cookieHeader, current.sapisid))
+                .header("X-Origin", ORIGIN)
+                .header("X-Goog-AuthUser", "0")
+                .build()
+            trackingClient.newCall(req).execute().close()
+        }
     }
 
     suspend fun setVideoLiked(videoId: String, liked: Boolean): Result<Unit> = withContext(Dispatchers.IO) {

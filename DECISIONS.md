@@ -111,5 +111,16 @@
   - **Soft top/bottom gradients & landscape pill bar**: Replaced heavy full-screen pause dimming with subtle top/bottom scrims only. Added a larger circular fullscreen toggle button, inline clickable chapter chip (`• Chapter ›`) + Chapters sheet, chapter gap ticks on the seekbar, and a fullscreen bottom-left translucent quick-action pill bar (`Like`, `Dislike`, `Comments` sheet, `Save`, `Share`).
   - **Refined YouTube gestures & RTL safety**: Locked the player timeline & controls to `LTR` (with BiDi-isolated titles/chapters), added portrait swipe-up (fullscreen) / swipe-down (minimize) and fullscreen center swipe-down (exit), compact side double-tap seek indicators (`« 10 seconds` / `10 seconds »`), top-center `2x ▶▶` hold-speed pill, and kept controls visible while scrubbing.
 
+## v1.2.4
+- **Signed-in YouTube Watch History Sync**:
+  - Previously RedTube only saved watch history locally (`watch_history` Room DB) and read `FEhistory` one-way while playback extraction ran anonymously (`supportsCookies = false`).
+  - Added isolated, fire-and-forget `reportPlaybackStart()` and `reportWatchProgress()` in `InnerTubeAccountClient` using YouTube's authenticated `playbackTracking.videostatsPlaybackUrl` / `videostatsWatchtimeUrl` (skipped in Guest, Incognito, and offline modes; zero impact on playback/extraction).
+- **Fixed missing video publish date**:
+  - Parsed `microformat.playerMicroformatRenderer.publishDate` / `uploadDate` in `InnerTubeAccountClient.parsePlayerResponseObject` (`formatIsoDate`), extracted `dateText`, `relativeDateText`, and `subscriberCountText` in `fetchWatchNext`, added `DateWrapper` fallback in `YouTubeExtractorService`, and stopped `PlayerController.mergedVideo` from overwriting a non-blank `uploadDate` with an empty string.
+- **YouTube-style Description Card & Rich Description Sheet (`YouTubeDescriptionSheet.kt`)**:
+  - Replaced plain inline text with a rounded preview card (`views • publish date`, `#hashtags`, 2-line preview + `…more`) opening a full modal sheet with channel header, 3-column stats cards (`Likes`, `Views`, `Published`), horizontal chapters carousel, and selectable rich text with clickable blue timestamps (seek directly), clickable URLs, `#hashtags`, and `@mentions`.
+- **Redesigned Player Options Sheets (`YouTubePlayerSheets.kt`)**:
+  - Replaced bare `ListItem`/`RadioButton` dialogs with rounded YouTube-style modal bottom sheets (`skipPartiallyExpanded = true`, centered drag handle, grouped rounded cards, trailing values + chevrons, checkmark selection, interactive speed slider with `-`/`+` steppers & presets, sleep timer pill selector, and active red chapter highlight).
+
 
 

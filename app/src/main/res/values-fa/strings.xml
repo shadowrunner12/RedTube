@@ -227,4 +227,11 @@
     <string name="chapters_short">فصل‌ها</string>
     <string name="double_tap_seconds">%1$d ثانیه</string>
     <string name="seek_preview">پیش‌نمایش</string>
+    <string name="likes_short_label">پسند</string>
+    <string name="views_short_label">بازدید</string>
+    <string name="published_label">تاریخ انتشار</string>
+    <string name="playback_speed_label">سرعت پخش</string>
+    <string name="video_quality_subtitle">کیفیت برای ویدیوی فعلی</string>
+    <string name="normal_speed">عادی</string>
+    <string name="about_channel">کانال</string>
 </resources>

@@ -125,6 +125,12 @@ class AppContainer(application: Application) {
             },
             commentClient = commentClient,
             isSignedIn = { sessionStore.session.value != null && !isIncognitoActive },
+            onReportWatchStart = { videoId ->
+                if (!isIncognitoActive) accountClient.reportPlaybackStart(videoId) else null
+            },
+            onReportWatchProgress = { tracking, posSec, durSec ->
+                if (!isIncognitoActive) accountClient.reportWatchProgress(tracking, posSec, durSec)
+            },
             onResetNetworkState = {
                 accountClient.resetNetworkState()
                 googleVideoDns.clear()

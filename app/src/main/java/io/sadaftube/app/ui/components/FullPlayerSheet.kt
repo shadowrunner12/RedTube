@@ -172,6 +172,7 @@ fun FullPlayerOverlay(
     var showCaptionsSheet by remember { mutableStateOf(false) }
     var showPlayerSettingsSheet by remember { mutableStateOf(false) }
     var showChaptersSheet by remember { mutableStateOf(false) }
+    var showDescriptionSheet by remember { mutableStateOf(false) }
     var showLandscapeCommentsSheet by remember { mutableStateOf(false) }
     var showPlaylistSheet by remember { mutableStateOf(false) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
@@ -619,7 +620,6 @@ fun FullPlayerOverlay(
                         modifier = Modifier.weight(1f)
                     )
                 } else {
-                    var descriptionExpanded by remember(video.id) { mutableStateOf(false) }
                     var commentsExpanded by remember(video.id) { mutableStateOf(false) }
                     var queueExpanded by remember { mutableStateOf(false) }
 
@@ -748,92 +748,19 @@ fun FullPlayerOverlay(
                                     color = MaterialTheme.colorScheme.onBackground,
                                     maxLines = 3
                                 )
-                                Spacer(modifier = Modifier.height(6.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
                                 val isLiveBroadcast = video.isLive || state.streamDetails?.video?.isLive == true
-                                val viewsText = if (video.viewCount >= 0) {
-                                    if (isLiveBroadcast) {
-                                        stringResource(R.string.watching_live_format, BidiUtils.formatCount(video.viewCount))
-                                    } else {
-                                        stringResource(R.string.views_format, BidiUtils.formatCount(video.viewCount))
-                                    }
-                                } else ""
-                                val meta = listOfNotNull(
-                                    viewsText.takeIf { it.isNotBlank() },
-                                    if (isLiveBroadcast) null else video.uploadDate.takeIf { it.isNotBlank() }?.let { BidiUtils.isolate(it) }
-                                ).joinToString("  ")
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    if (isLiveBroadcast) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(4.dp))
-                                                .background(YouTubeRed)
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        ) {
-                                            Text(
-                                                text = "● ${stringResource(R.string.live).uppercase()}",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = Color.White
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                    }
-                                    if (meta.isNotEmpty()) {
-                                        Text(
-                                            text = meta,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        if (description.isNotEmpty()) {
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                        }
-                                    }
-                                    if (description.isNotEmpty()) {
-                                        Text(
-                                            text = stringResource(if (descriptionExpanded) R.string.show_less else R.string.show_more),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onBackground,
-                                            modifier = Modifier.clickable { descriptionExpanded = !descriptionExpanded }
-                                        )
-                                    }
+                                val displayVideo = if (video.uploadDate.isBlank() && !state.streamDetails?.video?.uploadDate.isNullOrBlank()) {
+                                    video.copy(uploadDate = state.streamDetails?.video?.uploadDate.orEmpty())
+                                } else {
+                                    video
                                 }
-
-                                if (description.isNotEmpty() && descriptionExpanded) {
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column(modifier = Modifier.padding(12.dp)) {
-                                            Text(
-                                                text = stringResource(R.string.description_label),
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Spacer(modifier = Modifier.height(6.dp))
-                                            // Selectable so any part can be highlighted and copied
-                                            androidx.compose.foundation.text.selection.SelectionContainer {
-                                                Text(
-                                                    text = description,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-                                            }
-                                            Text(
-                                                text = stringResource(R.string.show_less),
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier
-                                                    .clickable { descriptionExpanded = false }
-                                                    .padding(top = 8.dp, bottom = 2.dp)
-                                            )
-                                        }
-                                    }
-                                }
+                                DescriptionPreviewCard(
+                                    video = displayVideo,
+                                    isLive = isLiveBroadcast,
+                                    description = description,
+                                    onClick = { showDescriptionSheet = true }
+                                )
 
                                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -1349,243 +1276,127 @@ fun FullPlayerOverlay(
         }
     }
 
-    if (showQualitySheet) {
-        val options = state.streamDetails?.qualityOptions().orEmpty()
-        ModalBottomSheet(onDismissRequest = { showQualitySheet = false }) {
-            Text(
-                text = stringResource(R.string.quality),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-            )
-            options.forEach { option ->
-                ListItem(
-                    headlineContent = { Text(BidiUtils.ltr(option.label)) },
-                    leadingContent = {
-                        RadioButton(
-                            selected = !state.audioOnlyMode && state.selectedQuality?.id == option.id,
-                            onClick = null
-                        )
-                    },
-                    modifier = Modifier.clickable {
-                        onSelectQuality(option)
-                        showQualitySheet = false
-                    }
-                )
-            }
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.audio_only)) },
-                leadingContent = {
-                    RadioButton(selected = state.audioOnlyMode, onClick = null)
-                },
-                modifier = Modifier.clickable {
-                    onSelectQuality(null)
-                    showQualitySheet = false
-                }
-            )
-            Spacer(modifier = Modifier.height(16.dp))
+    if (showDescriptionSheet) {
+        val isLiveBroadcast = video.isLive || state.streamDetails?.video?.isLive == true
+        val displayVideo = if (video.uploadDate.isBlank() && !state.streamDetails?.video?.uploadDate.isNullOrBlank()) {
+            video.copy(uploadDate = state.streamDetails?.video?.uploadDate.orEmpty())
+        } else {
+            video
         }
+        YouTubeDescriptionSheet(
+            video = displayVideo,
+            isLive = isLiveBroadcast,
+            description = description,
+            likeCount = displayLikes,
+            subscriberCount = state.streamDetails?.subscriberCount ?: -1L,
+            chapters = chapters,
+            onSeekTo = onSeekTo,
+            onChannelClick = { chId ->
+                onMinimize()
+                onChannelClick(chId)
+            },
+            onDismiss = { showDescriptionSheet = false }
+        )
+    }
+
+    if (showQualitySheet) {
+        YouTubeQualitySheet(
+            options = state.streamDetails?.qualityOptions().orEmpty(),
+            selectedQualityId = state.selectedQuality?.id,
+            audioOnlyMode = state.audioOnlyMode,
+            onSelectQuality = onSelectQuality,
+            onDismiss = { showQualitySheet = false }
+        )
     }
 
     if (showCaptionsSheet) {
-        ModalBottomSheet(onDismissRequest = { showCaptionsSheet = false }) {
-            Text(
-                text = stringResource(R.string.captions_label),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-            )
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.captions_off)) },
-                leadingContent = {
-                    RadioButton(selected = !state.ccEnabled, onClick = null)
-                },
-                modifier = Modifier.clickable {
-                    onSelectSubtitleTrack(null)
-                    showCaptionsSheet = false
-                }
-            )
-            state.subtitleTracks.forEach { track ->
-                ListItem(
-                    headlineContent = { Text(BidiUtils.isolate(track.label)) },
-                    leadingContent = {
-                        RadioButton(
-                            selected = state.ccEnabled && state.selectedSubtitleId == track.id,
-                            onClick = null
-                        )
-                    },
-                    modifier = Modifier.clickable {
-                        onSelectSubtitleTrack(track)
-                        showCaptionsSheet = false
-                    }
-                )
-            }
-            Spacer(modifier = Modifier.height(16.dp))
-        }
+        YouTubeCaptionsSheet(
+            tracks = state.subtitleTracks,
+            ccEnabled = state.ccEnabled,
+            selectedSubtitleId = state.selectedSubtitleId,
+            onSelectTrack = onSelectSubtitleTrack,
+            onDismiss = { showCaptionsSheet = false }
+        )
     }
 
     if (showPlayerSettingsSheet) {
-        ModalBottomSheet(onDismissRequest = { showPlayerSettingsSheet = false }) {
-            Text(
-                text = stringResource(R.string.player_settings),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-            )
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.quality)) },
-                supportingContent = { Text(BidiUtils.ltr(activeQualityPillLabel)) },
-                leadingContent = { Icon(Icons.Rounded.HighQuality, contentDescription = null) },
-                modifier = Modifier.clickable {
-                    showPlayerSettingsSheet = false
-                    showQualitySheet = true
-                }
-            )
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.speed)) },
-                supportingContent = { Text(BidiUtils.ltr("${state.playbackSpeed}x")) },
-                leadingContent = { Icon(Icons.Rounded.Speed, contentDescription = null) },
-                modifier = Modifier.clickable {
-                    showPlayerSettingsSheet = false
-                    showSpeedSheet = true
-                }
-            )
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.captions_label)) },
-                supportingContent = {
-                    val activeCaption = state.subtitleTracks.firstOrNull { it.id == state.selectedSubtitleId }?.label
-                    Text(
-                        when {
-                            state.subtitleTracks.isEmpty() -> stringResource(R.string.no_captions_available)
-                            state.ccEnabled && activeCaption != null -> BidiUtils.isolate(activeCaption)
-                            else -> stringResource(R.string.captions_off)
-                        }
-                    )
-                },
-                leadingContent = { Icon(Icons.Rounded.ClosedCaption, contentDescription = null) },
-                modifier = Modifier.clickable {
-                    showPlayerSettingsSheet = false
-                    if (state.subtitleTracks.isNotEmpty()) {
-                        showCaptionsSheet = true
-                    } else {
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.no_captions_available),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                }
-            )
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.loop_video)) },
-                leadingContent = { Icon(Icons.Rounded.Loop, contentDescription = null) },
-                trailingContent = {
-                    Switch(checked = state.loopVideo, onCheckedChange = { onToggleLoopVideo() })
-                }
-            )
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.original_audio)) },
-                leadingContent = { Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null) },
-                trailingContent = {
-                    Switch(
-                        checked = state.originalAudioLocked,
-                        onCheckedChange = { onToggleOriginalAudio(it) }
-                    )
-                }
-            )
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.audio_only)) },
-                leadingContent = { Icon(Icons.Rounded.Headphones, contentDescription = null) },
-                trailingContent = {
-                    Switch(
-                        checked = state.audioOnlyMode,
-                        onCheckedChange = { enabled ->
-                            if (enabled) onSelectQuality(null)
-                            else {
-                                state.streamDetails?.qualityOptions()?.firstOrNull()?.let(onSelectQuality)
-                            }
-                        }
-                    )
-                }
-            )
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.sleep_timer)) },
-                supportingContent = {
-                    val remainingMin = if (state.sleepTimerEndMs > System.currentTimeMillis()) {
-                        ((state.sleepTimerEndMs - System.currentTimeMillis()) / 60_000L).toInt().coerceAtLeast(1)
-                    } else 0
-                    Text(
-                        if (remainingMin > 0) stringResource(R.string.sleep_timer_minutes, remainingMin)
-                        else stringResource(R.string.sleep_timer_off)
-                    )
-                },
-                leadingContent = { Icon(Icons.Rounded.Speed, contentDescription = null) },
-                modifier = Modifier.clickable {
-                    showPlayerSettingsSheet = false
-                    showSpeedSheet = true
-                }
-            )
-            if (onEnterPip != null) {
-                ListItem(
-                    headlineContent = { Text(stringResource(R.string.pip)) },
-                    leadingContent = { Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = null) },
-                    modifier = Modifier.clickable {
-                        showPlayerSettingsSheet = false
-                        onEnterPip()
-                    }
-                )
-            }
-            Spacer(modifier = Modifier.height(16.dp))
+        val activeCaption = state.subtitleTracks.firstOrNull { it.id == state.selectedSubtitleId }?.label
+        val captionLabel = when {
+            state.subtitleTracks.isEmpty() -> stringResource(R.string.no_captions_available)
+            state.ccEnabled && activeCaption != null -> BidiUtils.isolate(activeCaption)
+            else -> stringResource(R.string.captions_off)
         }
+        val sleepRemainingMin = if (state.sleepTimerEndMs > System.currentTimeMillis()) {
+            ((state.sleepTimerEndMs - System.currentTimeMillis()) / 60_000L).toInt().coerceAtLeast(1)
+        } else 0
+
+        YouTubePlayerSettingsSheet(
+            qualityLabel = activeQualityPillLabel,
+            playbackSpeed = state.playbackSpeed,
+            captionLabel = captionLabel,
+            sleepTimerRemainingMin = sleepRemainingMin,
+            loopVideo = state.loopVideo,
+            originalAudioLocked = state.originalAudioLocked,
+            audioOnlyMode = state.audioOnlyMode,
+            canEnterPip = onEnterPip != null,
+            onQualityClick = {
+                showPlayerSettingsSheet = false
+                showQualitySheet = true
+            },
+            onSpeedClick = {
+                showPlayerSettingsSheet = false
+                showSpeedSheet = true
+            },
+            onCaptionsClick = {
+                showPlayerSettingsSheet = false
+                if (state.subtitleTracks.isNotEmpty()) {
+                    showCaptionsSheet = true
+                } else {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.no_captions_available),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onSleepTimerClick = {
+                showPlayerSettingsSheet = false
+                showSpeedSheet = true
+            },
+            onToggleLoop = onToggleLoopVideo,
+            onToggleOriginalAudio = onToggleOriginalAudio,
+            onToggleAudioOnly = { enabled ->
+                if (enabled) onSelectQuality(null)
+                else state.streamDetails?.qualityOptions()?.firstOrNull()?.let(onSelectQuality)
+            },
+            onEnterPipClick = {
+                showPlayerSettingsSheet = false
+                onEnterPip?.invoke()
+            },
+            onDismiss = { showPlayerSettingsSheet = false }
+        )
     }
 
     if (showSpeedSheet) {
-        val speeds = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f)
-        ModalBottomSheet(onDismissRequest = { showSpeedSheet = false }) {
-            Text(
-                text = stringResource(R.string.speed),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-            )
-            speeds.forEach { speed ->
-                ListItem(
-                    headlineContent = { Text(BidiUtils.ltr("${speed}x")) },
-                    leadingContent = {
-                        RadioButton(selected = state.playbackSpeed == speed, onClick = null)
-                    },
-                    modifier = Modifier.clickable {
-                        onSelectSpeed(speed)
-                        showSpeedSheet = false
-                    }
-                )
-            }
-            Text(
-                text = stringResource(R.string.sleep_timer),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-            )
-            androidx.compose.foundation.layout.Row(
-                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(horizontal = 20.dp)
-            ) {
-                listOf(0, 15, 30, 60).forEach { m ->
-                    FilterChip(
-                        selected = (m == 0 && state.sleepTimerEndMs == 0L),
-                        onClick = { onSetSleepTimer(m); showSpeedSheet = false },
-                        label = {
-                            Text(if (m == 0) stringResource(R.string.sleep_timer_off)
-                                 else stringResource(R.string.sleep_timer_minutes, m))
-                        }
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(24.dp))
-        }
+        YouTubeSpeedSheet(
+            currentSpeed = state.playbackSpeed,
+            sleepTimerEndMs = state.sleepTimerEndMs,
+            onSelectSpeed = onSelectSpeed,
+            onSetSleepTimer = onSetSleepTimer,
+            onDismiss = { showSpeedSheet = false }
+        )
     }
 
     if (showPlaylistSheet) {
-        ModalBottomSheet(onDismissRequest = { showPlaylistSheet = false }) {
+        YouTubeModalSheet(onDismiss = { showPlaylistSheet = false }) {
             Text(
                 text = stringResource(R.string.add_to_playlist),
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+            )
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
             )
             ListItem(
                 headlineContent = { Text(stringResource(R.string.create_playlist)) },
@@ -1612,55 +1423,29 @@ fun FullPlayerOverlay(
                     }
                 )
             }
-            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 
     if (showChaptersSheet && chapters.isNotEmpty()) {
-        ModalBottomSheet(onDismissRequest = { showChaptersSheet = false }) {
-            Text(
-                text = stringResource(R.string.chapters_label, chapters.size),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-            )
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(340.dp)
-            ) {
-                items(chapters, key = { it.startMs }) { chapter ->
-                    ListItem(
-                        headlineContent = {
-                            Text(
-                                text = BidiUtils.isolate(chapter.title),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        leadingContent = {
-                            Text(
-                                text = BidiUtils.ltr(ChapterParser.format(chapter.startMs)),
-                                color = YouTubeRed,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        },
-                        modifier = Modifier.clickable {
-                            onSeekTo(chapter.startMs)
-                            showChaptersSheet = false
-                        }
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(16.dp))
-        }
+        val currentPosMs by positionMsFlow.collectAsState()
+        YouTubeChaptersSheet(
+            chapters = chapters,
+            currentPositionMs = currentPosMs,
+            onSeekTo = onSeekTo,
+            onDismiss = { showChaptersSheet = false }
+        )
     }
 
     if (showLandscapeCommentsSheet) {
-        ModalBottomSheet(onDismissRequest = { showLandscapeCommentsSheet = false }) {
+        YouTubeModalSheet(onDismiss = { showLandscapeCommentsSheet = false }) {
             Text(
                 text = stringResource(R.string.comments_label),
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+            )
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
             )
             when {
                 state.commentsLoading && state.comments.isEmpty() -> {
@@ -1720,7 +1505,6 @@ fun FullPlayerOverlay(
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 

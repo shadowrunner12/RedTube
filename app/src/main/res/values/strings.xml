@@ -227,4 +227,11 @@
     <string name="chapters_short">Chapters</string>
     <string name="double_tap_seconds">%1$d seconds</string>
     <string name="seek_preview">Seek preview</string>
+    <string name="likes_short_label">Likes</string>
+    <string name="views_short_label">Views</string>
+    <string name="published_label">Published</string>
+    <string name="playback_speed_label">Playback speed</string>
+    <string name="video_quality_subtitle">Quality for current video</string>
+    <string name="normal_speed">Normal</string>
+    <string name="about_channel">Channel</string>
 </resources>
