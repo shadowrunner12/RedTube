@@ -184,7 +184,7 @@ fun FullPlayerOverlay(
     var doubleTapSide by remember { mutableStateOf<Int?>(null) }
     var doubleTapTotalSeconds by remember { mutableIntStateOf(0) }
     var isScrubbing by remember { mutableStateOf(false) }
-    var zoomToFill by remember { mutableStateOf(false) }
+    var zoomToFill by remember { mutableStateOf(true) }
     var isLiked by remember(video.id) { mutableStateOf(false) }
     var controlsVisible by remember(video.id) { mutableStateOf(true) }
     var controlsInteractionTick by remember { mutableIntStateOf(0) }
@@ -1358,6 +1358,7 @@ fun FullPlayerOverlay(
             options = state.streamDetails?.qualityOptions().orEmpty(),
             selectedQualityId = state.selectedQuality?.id,
             audioOnlyMode = state.audioOnlyMode,
+            diagnostic = state.streamDetails?.streamDiagnostic,
             onSelectQuality = onSelectQuality,
             onDismiss = { showQualitySheet = false }
         )

@@ -133,5 +133,16 @@
   - `MainActivity` now reacts to actual orientation changes (`ORIENTATION_LANDSCAPE` / `ORIENTATION_PORTRAIT`) to auto-enter/exit fullscreen, hides system bars with `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`, and enables `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`.
   - Added YouTube-style fullscreen **two-finger pinch-to-zoom** (`Initial` pointer pass so single-finger swipes stay untouched) + top-bar **`FitScreen` button** toggling `RESIZE_MODE_FIT` ↔ `RESIZE_MODE_ZOOM` (fills the screen with zero distortion or resolution loss).
 
+## v1.2.6
+- **Deeper Fix for 360p-Only Streams (Verified Live Against YouTube)**:
+  - Live-probed `VISIONOS`, `IOS`, `ANDROID`, and `ANDROID_VR (1.60.19)` and confirmed all 4 return `2160p..144p` (`HTTP 206`, `sc=0`) directly with **no web `base.js` transform needed**, whereas `ANDROID_VR (1.71.26)` returns `HTTP 403` on muxed 360p and empty adaptive formats.
+  - Fixed `YouTubeCipherSolver.resolveFormatUrls()` (`skipNTransform = profile.useGapis`) which previously matched `hasNParam` on every mobile/VR URL, defeating the fast-path comment and needlessly downloading/running web `base.js` `n`-transforms.
+  - Added `parseHlsMasterVariants()` in `InnerTubeAccountClient` + `application/x-mpegURL` handling in `PlayerController.prepareStreamOption()` so HLS fallback exposes real selectable `1080p`/`720p`/`480p`/`360p` quality options instead of an empty sheet.
+  - Updated `YouTubeExtractorService.getVideoDetails()` to try `NewPipeExtractor v0.27.2` when InnerTube returns only `<= 360p` muxed (keeping the working 360p stream if NewPipe has nothing higher).
+  - Added concise `streamDiagnostic` trace shown subtly at the bottom of `YouTubeQualitySheet` **only** when max quality is `<= 360p`.
+- **Full-Bleed Fullscreen Default (Zero Side Black Bars)**:
+  - Defaulted `zoomToFill = true` (`AspectRatioFrameLayout.RESIZE_MODE_ZOOM`) in `FullPlayerSheet` so clicking Fullscreen immediately fills wide 19.5:9/20:9 displays with zero black bars on left/right while keeping exact resolution and zero stretching (pinch-in or top-bar `FitScreen` button toggles back to `Original`).
+  - Upgraded fullscreen cutout mode to `LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS` on Android 11+ (API 30+), falling back to `SHORT_EDGES` on API 28–29.
+
 
 

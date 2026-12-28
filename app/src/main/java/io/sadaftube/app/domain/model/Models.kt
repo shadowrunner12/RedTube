@@ -93,6 +93,7 @@ data class VideoStreamDetails(
     val dashUrl: String? = null,
     val relatedVideos: List<VideoItem> = emptyList(),
     val storyboard: StoryboardLevel? = null,
+    val streamDiagnostic: String? = null,
     val extractedAtMs: Long = System.currentTimeMillis()
 ) {
     /**

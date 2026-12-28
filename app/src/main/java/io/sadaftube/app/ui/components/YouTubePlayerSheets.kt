@@ -387,6 +387,7 @@ fun YouTubeQualitySheet(
     options: List<StreamOption>,
     selectedQualityId: String?,
     audioOnlyMode: Boolean,
+    diagnostic: String? = null,
     onSelectQuality: (StreamOption?) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -447,6 +448,15 @@ fun YouTubeQualitySheet(
                     onDismiss()
                 }
             )
+            val maxH = options.maxOfOrNull { it.height } ?: 0
+            if (maxH in 1..360 && !diagnostic.isNullOrBlank()) {
+                Text(
+                    text = BidiUtils.ltr(diagnostic),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+            }
         }
     }
 }

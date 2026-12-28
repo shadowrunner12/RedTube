@@ -611,6 +611,47 @@ class InnerTubeAccountClient(
             }
             return "$clean$sep${params.joinToString("&")}"
         }
+
+        /** Parses `#EXT-X-STREAM-INF` entries from a YouTube HLS master playlist into selectable [StreamOption]s. */
+        internal fun parseHlsMasterVariants(masterText: String, userAgent: String?): List<StreamOption> {
+            val lines = masterText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+            val out = mutableListOf<StreamOption>()
+            val resRegex = Regex("""RESOLUTION=(\d+)x(\d+)""")
+            val fpsRegex = Regex("""FRAME-RATE=([\d.]+)""")
+            val bwRegex = Regex("""BANDWIDTH=(\d+)""")
+            var i = 0
+            while (i < lines.size) {
+                val line = lines[i]
+                if (line.startsWith("#EXT-X-STREAM-INF")) {
+                    val nextUrl = lines.getOrNull(i + 1)
+                    if (nextUrl != null && (nextUrl.startsWith("https://") || nextUrl.startsWith("http://"))) {
+                        val height = resRegex.find(line)?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
+                        val fps = fpsRegex.find(line)?.groupValues?.getOrNull(1)?.toFloatOrNull()?.toInt() ?: 30
+                        val bw = bwRegex.find(line)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                        if (height > 0) {
+                            val fpsSuffix = if (fps >= 50) "$fps" else ""
+                            out.add(
+                                StreamOption(
+                                    id = "hls_${height}_${fps}_$bw",
+                                    label = "${height}p$fpsSuffix",
+                                    height = height,
+                                    fps = fps,
+                                    bitrate = bw,
+                                    mimeType = "application/x-mpegURL",
+                                    url = nextUrl,
+                                    isVideoOnly = false,
+                                    userAgent = userAgent
+                                )
+                            )
+                        }
+                        i += 2
+                        continue
+                    }
+                }
+                i++
+            }
+            return out.sortedWith(compareByDescending<StreamOption> { it.height }.thenByDescending { it.fps }.thenByDescending { it.bitrate })
+        }
     }
 
     suspend fun fetchAndStoreAccountProfile(): Result<AccountProfile> = withContext(Dispatchers.IO) {
@@ -758,7 +799,8 @@ class InnerTubeAccountClient(
         rawJson: String,
         videoId: String,
         userAgent: String?,
-        urlSuffix: String = ""
+        urlSuffix: String = "",
+        skipNTransform: Boolean = false
     ): VideoStreamDetails? {
         val root = runCatching { Json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return null
         val playability = root["playabilityStatus"] as? JsonObject
@@ -780,7 +822,7 @@ class InnerTubeAccountClient(
                 userAgent = userAgent
             )
         }
-        val resolvedUrls = solver.resolveFormatUrls(allFormats)
+        val resolvedUrls = solver.resolveFormatUrls(allFormats, skipNTransform = skipNTransform)
         val urlMap = java.util.IdentityHashMap<JsonObject, String?>(allFormats.size)
         for (i in allFormats.indices) {
             urlMap[allFormats[i]] = resolvedUrls.getOrNull(i)?.plus(urlSuffix)
@@ -979,6 +1021,7 @@ class InnerTubeAccountClient(
             var sigTimestamp: Int? = null
             var sigTimestampLoaded = false
             var lastError = "Could not extract playable streams"
+            val probeTrace = mutableListOf<String>()
             var resolved: VideoStreamDetails? = null
             var fallbackHls: VideoStreamDetails? = null
             var fallbackMuxed: VideoStreamDetails? = null
@@ -1044,11 +1087,15 @@ class InnerTubeAccountClient(
                     fastApiClient.newCall(reqBuilder.build()).execute().use { resp ->
                         if (!resp.isSuccessful) {
                             lastError = "InnerTube ${profile.label} HTTP ${resp.code}"
+                            probeTrace.add("${profile.label}: HTTP ${resp.code}")
                             return@use null
                         }
                         resp.body?.string().orEmpty()
                     }
-                }.onFailure { lastError = "InnerTube ${profile.label}: ${it.message}" }.getOrNull()
+                }.onFailure {
+                    lastError = "InnerTube ${profile.label}: ${it.message}"
+                    probeTrace.add("${profile.label}: ${it.javaClass.simpleName}")
+                }.getOrNull()
 
                 val parsed = if (!rawBody.isNullOrBlank()) {
                     val parsedBody = runCatching {
@@ -1056,7 +1103,8 @@ class InnerTubeAccountClient(
                             rawBody,
                             videoId,
                             profile.userAgent,
-                            urlSuffix = if (cpn != null) "&cpn=$cpn" else ""
+                            urlSuffix = if (cpn != null) "&cpn=$cpn" else "",
+                            skipNTransform = profile.useGapis
                         )
                     }.onFailure { lastError = "InnerTube ${profile.label}: ${it.message}" }.getOrNull()
                     if (parsedBody == null) {
@@ -1066,6 +1114,7 @@ class InnerTubeAccountClient(
                             visionOsCooldownUntilMs = System.currentTimeMillis() + 10L * 60L * 1000L
                         }
                         lastError = "InnerTube ${profile.label}: ${st.ifBlank { "no playable streams" }}"
+                        probeTrace.add("${profile.label}: ${st.ifBlank { "empty" }.take(24)}")
                     }
                     parsedBody
                 } else null
@@ -1079,7 +1128,8 @@ class InnerTubeAccountClient(
                     }
 
                     // Validate the FULL HLS chain (master.m3u8 -> variant.m3u8 -> real media segment chunk)
-                    // because manifest.googlevideo.com often returns 200 even when actual rr*.googlevideo.com chunks return 403.
+                    // and extract selectable HLS resolution variants so Quality sheet is never empty.
+                    var lastHlsVariants: List<StreamOption> = emptyList()
                     fun probeHls(): Boolean {
                         val hls = parsed.hlsUrl?.takeIf { it.isNotBlank() } ?: return false
                         fun fetchText(url: String): String? = runCatching {
@@ -1097,9 +1147,12 @@ class InnerTubeAccountClient(
                         }.getOrNull()
 
                         val master = fetchText(hls) ?: return false
-                        val variantUrl = master.lineSequence()
-                            .map { it.trim() }
-                            .firstOrNull { it.startsWith("http://") || it.startsWith("https://") }
+                        val parsedVariants = parseHlsMasterVariants(master, profile.userAgent)
+                        val variantUrl = parsedVariants.firstOrNull { it.height in 360..720 }?.url
+                            ?: parsedVariants.firstOrNull()?.url
+                            ?: master.lineSequence()
+                                .map { it.trim() }
+                                .firstOrNull { it.startsWith("http://") || it.startsWith("https://") }
                             ?: return false
                         val variantText = fetchText(variantUrl) ?: return false
                         val chunkUrl = variantText.lineSequence()
@@ -1107,7 +1160,10 @@ class InnerTubeAccountClient(
                             .firstOrNull { it.startsWith("http://") || it.startsWith("https://") }
                             ?: return false
                         io.sadaftube.app.player.YouTubePlaybackHttp.registerStreamUserAgent(chunkUrl, profile.userAgent)
-                        return runCatching {
+                        parsedVariants.forEach { v ->
+                            io.sadaftube.app.player.YouTubePlaybackHttp.registerStreamUserAgent(v.url, profile.userAgent)
+                        }
+                        val ok = runCatching {
                             val cb = Request.Builder().url(chunkUrl).header("User-Agent", profile.userAgent)
                             if (!profile.useGapis) {
                                 cb.header("Origin", ORIGIN).header("Referer", "$ORIGIN/")
@@ -1125,20 +1181,22 @@ class InnerTubeAccountClient(
                                 resp.body?.source()?.request(1) == true
                             }
                         }.getOrDefault(false)
+                        if (ok) lastHlsVariants = parsedVariants
+                        return ok
                     }
 
                     // Active live streams and Safari HLS clients play directly via HLS m3u8
                     if ((profile.preferHls || parsed.video.isLive) && probeHls()) {
                         resolved = parsed.copy(
-                            muxedStreams = emptyList(),
+                            muxedStreams = lastHlsVariants,
                             videoOnlyStreams = emptyList(),
                             audioStreams = emptyList()
                         )
                         break
                     }
 
-                    fun probeDirect(url: String?): Boolean {
-                        if (url.isNullOrBlank()) return false
+                    fun probeDirect(url: String?): Int {
+                        if (url.isNullOrBlank()) return -1
                         return runCatching {
                             val code = io.sadaftube.app.player.YouTubePlaybackHttp.probeStream(
                                 okHttpClient,
@@ -1148,10 +1206,10 @@ class InnerTubeAccountClient(
                             if (code !in 200..299) {
                                 lastError = "InnerTube ${profile.label} stream HTTP $code"
                             }
-                            code in 200..299
+                            code
                         }.onFailure {
                             lastError = "InnerTube ${profile.label} stream: ${it.javaClass.simpleName}"
-                        }.getOrDefault(false)
+                        }.getOrDefault(-1)
                     }
 
                     // 1. Verify an adaptive video + audio pair that ExoPlayer MergingMediaSource will play
@@ -1168,12 +1226,16 @@ class InnerTubeAccountClient(
                     }
                     val candidateAudio = parsed.bestAudioStream(preferOriginal = true)
 
+                    var vCode = -1
+                    var aCode = -1
                     val adaptiveOk = if (!parsed.video.isLive && candidateVideoOnly != null && candidateAudio != null) {
                         val vDeferred = async { probeDirect(candidateVideoOnly.url) }
                         val aDeferred = async { probeDirect(candidateAudio.url) }
-                        val audioOk = aDeferred.await()
-                        val firstVideoOk = vDeferred.await()
-                        audioOk && (firstVideoOk || (altVideoOnly != null && probeDirect(altVideoOnly.url)))
+                        aCode = aDeferred.await()
+                        vCode = vDeferred.await()
+                        val audioOk = aCode in 200..299
+                        val firstVideoOk = vCode in 200..299
+                        audioOk && (firstVideoOk || (altVideoOnly != null && probeDirect(altVideoOnly.url) in 200..299))
                     } else {
                         false
                     }
@@ -1181,12 +1243,14 @@ class InnerTubeAccountClient(
                     if (adaptiveOk) {
                         resolved = parsed
                         break
+                    } else if (parsed.videoOnlyStreams.isNotEmpty()) {
+                        probeTrace.add("${profile.label}: v=$vCode a=$aCode")
                     }
 
                     // 2. If adaptive DASH failed on this client, save muxed progressive MP4 (usually 360p)
                     //    as a fallback WITHOUT breaking early so remaining clients can supply HD adaptive streams.
                     val bestMuxed = parsed.muxedStreams.maxByOrNull { it.height }
-                    if (!parsed.video.isLive && bestMuxed != null && fallbackMuxed == null && probeDirect(bestMuxed.url)) {
+                    if (!parsed.video.isLive && bestMuxed != null && fallbackMuxed == null && probeDirect(bestMuxed.url) in 200..299) {
                         fallbackMuxed = parsed.copy(videoOnlyStreams = emptyList())
                         if (bestMuxed.height >= 720) {
                             resolved = fallbackMuxed
@@ -1196,16 +1260,16 @@ class InnerTubeAccountClient(
 
                     // 3. Audio-only fallback if response only carried audio streams
                     if (!parsed.video.isLive && parsed.videoOnlyStreams.isEmpty() && parsed.muxedStreams.isEmpty() &&
-                        candidateAudio != null && probeDirect(candidateAudio.url)
+                        candidateAudio != null && probeDirect(candidateAudio.url) in 200..299
                     ) {
                         resolved = parsed
                         break
                     }
 
-                    // 4. HLS fallback (full adaptive quality) saved without blocking explicit DASH quality picker
+                    // 4. HLS fallback (full adaptive quality with parsed variants) saved without blocking explicit DASH picker
                     if (fallbackHls == null && probeHls()) {
                         fallbackHls = parsed.copy(
-                            muxedStreams = emptyList(),
+                            muxedStreams = lastHlsVariants,
                             videoOnlyStreams = emptyList(),
                             audioStreams = emptyList()
                         )
@@ -1213,7 +1277,9 @@ class InnerTubeAccountClient(
                 }
             }
 
-            resolved = resolved ?: fallbackHls ?: fallbackMuxed
+            resolved = resolved ?: fallbackHls ?: fallbackMuxed?.copy(
+                streamDiagnostic = probeTrace.joinToString(" • ").takeIf { it.isNotBlank() }
+            )
             if (resolved == null) {
                 return@coroutineScope Result.failure(IllegalStateException(lastError))
             }

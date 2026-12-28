@@ -1106,6 +1106,15 @@ class PlayerController(
 
     private fun prepareStreamOption(details: VideoStreamDetails, option: StreamOption, seekPositionMs: Long) {
         val videoItem = buildMediaItem(Uri.parse(option.url), details.video)
+        if (option.mimeType.equals("application/x-mpegURL", ignoreCase = true)) {
+            exoPlayer.setMediaSource(
+                YouTubePlaybackHttp.createHlsMediaSource(videoItem, hlsDataSourceFactory),
+                seekPositionMs
+            )
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = true
+            return
+        }
         val videoSource = YouTubePlaybackHttp.createStreamMediaSource(
             option = option,
             mediaItem = videoItem,

@@ -99,4 +99,25 @@ class DateAndTrackingTest {
             )
         )
     }
+
+    @Test
+    fun parseHlsMasterVariantsExtractsSelectableResolutions() {
+        val m3u8 = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=640x360,FRAME-RATE=30.0
+            https://manifest.googlevideo.com/api/manifest/hls_playlist/360.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=3500000,RESOLUTION=1920x1080,FRAME-RATE=60.0
+            https://manifest.googlevideo.com/api/manifest/hls_playlist/1080p60.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=1800000,RESOLUTION=1280x720,FRAME-RATE=30.0
+            https://manifest.googlevideo.com/api/manifest/hls_playlist/720.m3u8
+        """.trimIndent()
+        val variants = InnerTubeAccountClient.parseHlsMasterVariants(m3u8, "TestUA")
+        assertEquals(3, variants.size)
+        assertEquals(1080, variants[0].height)
+        assertEquals(60, variants[0].fps)
+        assertEquals("1080p60", variants[0].label)
+        assertEquals("application/x-mpegURL", variants[0].mimeType)
+        assertEquals(720, variants[1].height)
+        assertEquals(360, variants[2].height)
+    }
 }

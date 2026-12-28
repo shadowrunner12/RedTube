@@ -634,26 +634,46 @@ class YouTubeExtractorService(
                 }
             }
 
-            // Fast pure-Kotlin QuackJS + InnerTube path (avoids Mozilla Rhino CPU heat and 3x HTML/player round-trips)
+            // Fast pure-Kotlin InnerTube path (avoids Mozilla Rhino CPU heat and 3x HTML/player round-trips)
             var fastError: Throwable? = null
+            var lowResFallback: VideoStreamDetails? = null
             if (signedInStreamFallback != null) {
                 val fastResult = signedInStreamFallback.invoke(videoId)
                 if (fastResult.isSuccess) {
                     val details = fastResult.getOrThrow()
-                    streamCache[details.video.id] = details
-                    return@withContext Result.success(details)
+                    val maxHeight = details.qualityOptions().maxOfOrNull { it.height } ?: 0
+                    val hasHdOrHls = maxHeight >= 480 || details.videoOnlyStreams.isNotEmpty() || !details.hlsUrl.isNullOrBlank()
+                    if (hasHdOrHls || details.video.isLive) {
+                        streamCache[details.video.id] = details
+                        return@withContext Result.success(details)
+                    }
+                    // Keep working 360p muxed fallback while checking NewPipeExtractor for HD formats
+                    lowResFallback = details
+                } else {
+                    fastError = fastResult.exceptionOrNull()
                 }
-                fastError = fastResult.exceptionOrNull()
             }
 
             val primaryResult = runCatching {
                 val url = if (videoIdOrUrl.startsWith("http")) videoIdOrUrl else "https://www.youtube.com/watch?v=$videoId"
                 val info = StreamInfo.getInfo(ServiceList.YouTube, url)
                 val details = info.toVideoStreamDetails()
-                streamCache[details.video.id] = details
                 details
             }
-            if (primaryResult.isSuccess) return@withContext primaryResult
+            if (primaryResult.isSuccess) {
+                val npDetails = primaryResult.getOrThrow()
+                val npMaxHeight = npDetails.qualityOptions().maxOfOrNull { it.height } ?: 0
+                val lowMaxHeight = lowResFallback?.qualityOptions()?.maxOfOrNull { it.height } ?: 0
+                if (lowResFallback == null || npMaxHeight > lowMaxHeight || npDetails.videoOnlyStreams.isNotEmpty()) {
+                    streamCache[npDetails.video.id] = npDetails
+                    return@withContext Result.success(npDetails)
+                }
+            }
+
+            if (lowResFallback != null) {
+                streamCache[lowResFallback.video.id] = lowResFallback
+                return@withContext Result.success(lowResFallback)
+            }
 
             if (fastError != null) {
                 val primaryMsg = primaryResult.exceptionOrNull()?.message.orEmpty()

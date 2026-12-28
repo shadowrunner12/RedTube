@@ -68,18 +68,21 @@ class YouTubeCipherSolver(
      * so each unique challenge is solved at most once. Automatically refreshes `base.js` once
      * if a cached player program fails to decipher a newly rotated signature.
      */
-    suspend fun resolveFormatUrls(formats: List<JsonObject>): List<String?> = withContext(Dispatchers.Default) {
+    suspend fun resolveFormatUrls(
+        formats: List<JsonObject>,
+        skipNTransform: Boolean = false
+    ): List<String?> = withContext(Dispatchers.Default) {
         if (formats.isEmpty()) return@withContext emptyList()
         val hasCipher = formats.any {
             it["url"]?.jsonPrimitive?.contentOrNull.isNullOrBlank() &&
                 !(it["signatureCipher"] ?: it["cipher"])?.jsonPrimitive?.contentOrNull.isNullOrBlank()
         }
-        val hasNParam = formats.any {
+        val hasNParam = !skipNTransform && formats.any {
             val directUrl = it["url"]?.jsonPrimitive?.contentOrNull
             !directUrl.isNullOrBlank() && N_PARAM_REGEX.containsMatchIn(directUrl)
         }
-        // Fast path for mobile/VR clients (VISIONOS, ANDROID_VR, IOS): URLs are already direct and unthrottled,
-        // so return immediately without blocking on a 3 MB base.js download over slow VPN tunnels.
+        // Fast path for mobile/VR clients (VISIONOS, ANDROID_VR, IOS, ANDROID): URLs are already direct
+        // and unthrottled; never download 3 MB web base.js or run web n-transforms on them.
         if (!hasCipher && !hasNParam) {
             return@withContext formats.map { obj ->
                 obj["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
