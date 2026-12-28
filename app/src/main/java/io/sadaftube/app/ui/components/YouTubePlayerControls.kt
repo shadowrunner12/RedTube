@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -188,6 +189,8 @@ fun YouTubePlayerControlsOverlay(
     onCommentsClick: () -> Unit,
     onSaveClick: () -> Unit,
     onShareClick: () -> Unit,
+    zoomToFill: Boolean = false,
+    onToggleZoomToFill: () -> Unit = {},
     onScrubStateChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -360,6 +363,18 @@ fun YouTubePlayerControlsOverlay(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
+                                // YouTube-style Fit / Fill screen button in landscape (zero quality loss, preserves aspect ratio)
+                                if (isFullscreen) {
+                                    IconButton(onClick = onToggleZoomToFill, modifier = Modifier.size(38.dp)) {
+                                        Icon(
+                                            imageVector = androidx.compose.material.icons.Icons.Rounded.FitScreen,
+                                            contentDescription = stringResource(R.string.toggle_zoom_fill),
+                                            tint = if (zoomToFill) Color(0xFF3EA6FF) else Color.White,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+
                                 // YouTube-style compact Autoplay switch pill
                                 YouTubeAutoplayToggle(
                                     enabled = autoplayEnabled,

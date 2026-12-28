@@ -234,4 +234,7 @@
     <string name="video_quality_subtitle">Quality for current video</string>
     <string name="normal_speed">Normal</string>
     <string name="about_channel">Channel</string>
+    <string name="zoomed_to_fill">Zoomed to fill</string>
+    <string name="original_aspect">Original</string>
+    <string name="toggle_zoom_fill">Fit / Fill screen</string>
 </resources>

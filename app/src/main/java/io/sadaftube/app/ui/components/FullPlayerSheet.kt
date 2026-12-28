@@ -11,6 +11,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -182,6 +184,7 @@ fun FullPlayerOverlay(
     var doubleTapSide by remember { mutableStateOf<Int?>(null) }
     var doubleTapTotalSeconds by remember { mutableIntStateOf(0) }
     var isScrubbing by remember { mutableStateOf(false) }
+    var zoomToFill by remember { mutableStateOf(false) }
     var isLiked by remember(video.id) { mutableStateOf(false) }
     var controlsVisible by remember(video.id) { mutableStateOf(true) }
     var controlsInteractionTick by remember { mutableIntStateOf(0) }
@@ -300,6 +303,11 @@ fun FullPlayerOverlay(
                                 player = exoPlayer
                                 useController = false
                                 keepScreenOn = settings.keepScreenOn
+                                resizeMode = if (state.isFullscreen && zoomToFill) {
+                                    androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                } else {
+                                    androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                }
                             }
                         },
                         update = { view ->
@@ -307,16 +315,53 @@ fun FullPlayerOverlay(
                                 view.player = exoPlayer
                             }
                             view.keepScreenOn = settings.keepScreenOn
+                            val desiredMode = if (state.isFullscreen && zoomToFill) {
+                                androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            } else {
+                                androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            }
+                            if (view.resizeMode != desiredMode) {
+                                view.resizeMode = desiredMode
+                            }
                         },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
 
                 // Gesture layer (tap toggles controls, double-tap seeks, hold = 2x speed/rewind,
-                // portrait swipe up/down = fullscreen/minimize, fullscreen side drag = brightness/volume)
+                // portrait swipe up/down = fullscreen/minimize, fullscreen side drag = brightness/volume,
+                // fullscreen two-finger pinch = zoom-to-fill <-> original)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .pointerInput(video.id, state.isFullscreen) {
+                            if (!state.isFullscreen) return@pointerInput
+                            awaitEachGesture {
+                                var cumulativeZoom = 1f
+                                var triggered = false
+                                do {
+                                    val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                    if (event.changes.size >= 2) {
+                                        val zoom = event.calculateZoom()
+                                        cumulativeZoom *= zoom
+                                        if (!triggered && cumulativeZoom > 1.15f) {
+                                            triggered = true
+                                            if (!zoomToFill) {
+                                                zoomToFill = true
+                                                showTransientGesture(context.getString(R.string.zoomed_to_fill))
+                                            }
+                                        } else if (!triggered && cumulativeZoom < 0.85f) {
+                                            triggered = true
+                                            if (zoomToFill) {
+                                                zoomToFill = false
+                                                showTransientGesture(context.getString(R.string.original_aspect))
+                                            }
+                                        }
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                } while (event.changes.any { it.pressed })
+                            }
+                        }
                         .pointerInput(video.id, settings.doubleTapSeekSeconds) {
                             detectTapGestures(
                                 onPress = { offset ->
@@ -563,6 +608,14 @@ fun FullPlayerOverlay(
                     onShareClick = {
                         controlsInteractionTick++
                         shareCurrentVideo()
+                    },
+                    zoomToFill = zoomToFill,
+                    onToggleZoomToFill = {
+                        controlsInteractionTick++
+                        zoomToFill = !zoomToFill
+                        showTransientGesture(
+                            context.getString(if (zoomToFill) R.string.zoomed_to_fill else R.string.original_aspect)
+                        )
                     },
                     onScrubStateChange = { scrubbing ->
                         isScrubbing = scrubbing
@@ -1258,7 +1311,8 @@ fun FullPlayerOverlay(
                                         onPlayNext = onPlayNextInQueue,
                                         onPlayAudioOnly = onPlayAudioOnlyRelated,
                                         onDownloadClick = onDownloadClick,
-                                        onSaveToPlaylistClick = onSaveRelatedToPlaylist
+                                        onSaveToPlaylistClick = onSaveRelatedToPlaylist,
+                                        likeCount = state.relatedLikes[relatedVideo.id] ?: -1L
                                     )
                                 }
                             } else if (state.relatedLoading) {

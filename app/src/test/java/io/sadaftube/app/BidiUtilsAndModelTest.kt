@@ -65,4 +65,22 @@ class BidiUtilsAndModelTest {
         org.junit.Assert.assertFalse(BidiUtils.isRtlText("Android Jetpack Compose Tutorial 2026"))
         org.junit.Assert.assertFalse(BidiUtils.isRtlText("100% Pure English Title"))
     }
+
+    @Test
+    fun `highResThumbnailUrl upgrades low-res ytimg thumbnails to hq720`() {
+        val lowRes = io.sadaftube.app.domain.model.VideoItem(
+            id = "dQw4w9WgXcQ",
+            title = "Test",
+            channelName = "Ch",
+            thumbnailUrl = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg?sqp=-oaymwE"
+        )
+        assertEquals("https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg", lowRes.highResThumbnailUrl())
+        assertEquals("https://i.ytimg.com/vi/dQw4w9WgXcQ/sddefault.jpg", lowRes.fallbackThumbnailUrl())
+
+        val alreadyHd = lowRes.copy(thumbnailUrl = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg")
+        assertEquals("https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg", alreadyHd.highResThumbnailUrl())
+
+        val customHost = lowRes.copy(thumbnailUrl = "https://lh3.googleusercontent.com/custom-thumb")
+        assertEquals("https://lh3.googleusercontent.com/custom-thumb", customHost.highResThumbnailUrl())
+    }
 }

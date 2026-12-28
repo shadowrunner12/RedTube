@@ -980,6 +980,8 @@ class InnerTubeAccountClient(
             var sigTimestampLoaded = false
             var lastError = "Could not extract playable streams"
             var resolved: VideoStreamDetails? = null
+            var fallbackHls: VideoStreamDetails? = null
+            var fallbackMuxed: VideoStreamDetails? = null
 
             for (profile in profiles) {
                 if (!profile.useGapis && !sigTimestampLoaded) {
@@ -1152,17 +1154,26 @@ class InnerTubeAccountClient(
                         }.getOrDefault(false)
                     }
 
-                    // 1. Verify the exact adaptive video + audio pair that ExoPlayer MergingMediaSource will play
-                    val candidateVideoOnly = parsed.videoOnlyStreams
-                        .sortedByDescending { it.height }
-                        .firstOrNull { it.height <= 720 }
-                        ?: parsed.videoOnlyStreams.firstOrNull()
+                    // 1. Verify an adaptive video + audio pair that ExoPlayer MergingMediaSource will play
+                    val sortedVideoOnly = parsed.videoOnlyStreams.sortedWith(
+                        compareByDescending<StreamOption> { it.mimeType.startsWith("video/mp4") }
+                            .thenByDescending { it.height }
+                            .thenByDescending { it.fps }
+                    )
+                    val candidateVideoOnly = sortedVideoOnly.firstOrNull { it.height in 480..720 }
+                        ?: sortedVideoOnly.firstOrNull { it.height <= 720 }
+                        ?: sortedVideoOnly.firstOrNull()
+                    val altVideoOnly = sortedVideoOnly.firstOrNull {
+                        it.url != candidateVideoOnly?.url && it.height >= 480
+                    }
                     val candidateAudio = parsed.bestAudioStream(preferOriginal = true)
 
                     val adaptiveOk = if (!parsed.video.isLive && candidateVideoOnly != null && candidateAudio != null) {
                         val vDeferred = async { probeDirect(candidateVideoOnly.url) }
                         val aDeferred = async { probeDirect(candidateAudio.url) }
-                        vDeferred.await() && aDeferred.await()
+                        val audioOk = aDeferred.await()
+                        val firstVideoOk = vDeferred.await()
+                        audioOk && (firstVideoOk || (altVideoOnly != null && probeDirect(altVideoOnly.url)))
                     } else {
                         false
                     }
@@ -1172,11 +1183,15 @@ class InnerTubeAccountClient(
                         break
                     }
 
-                    // 2. If adaptive DASH failed, probe muxed progressive MP4 (e.g. ANDROID_VR itag 18) and strip broken DASH
+                    // 2. If adaptive DASH failed on this client, save muxed progressive MP4 (usually 360p)
+                    //    as a fallback WITHOUT breaking early so remaining clients can supply HD adaptive streams.
                     val bestMuxed = parsed.muxedStreams.maxByOrNull { it.height }
-                    if (!parsed.video.isLive && bestMuxed != null && probeDirect(bestMuxed.url)) {
-                        resolved = parsed.copy(videoOnlyStreams = emptyList())
-                        break
+                    if (!parsed.video.isLive && bestMuxed != null && fallbackMuxed == null && probeDirect(bestMuxed.url)) {
+                        fallbackMuxed = parsed.copy(videoOnlyStreams = emptyList())
+                        if (bestMuxed.height >= 720) {
+                            resolved = fallbackMuxed
+                            break
+                        }
                     }
 
                     // 3. Audio-only fallback if response only carried audio streams
@@ -1187,18 +1202,18 @@ class InnerTubeAccountClient(
                         break
                     }
 
-                    // 4. HLS fallback (e.g. VISIONOS / IOS / web_safari m3u8) when direct googlevideo chunks fail
-                    if (probeHls()) {
-                        resolved = parsed.copy(
+                    // 4. HLS fallback (full adaptive quality) saved without blocking explicit DASH quality picker
+                    if (fallbackHls == null && probeHls()) {
+                        fallbackHls = parsed.copy(
                             muxedStreams = emptyList(),
                             videoOnlyStreams = emptyList(),
                             audioStreams = emptyList()
                         )
-                        break
                     }
                 }
             }
 
+            resolved = resolved ?: fallbackHls ?: fallbackMuxed
             if (resolved == null) {
                 return@coroutineScope Result.failure(IllegalStateException(lastError))
             }

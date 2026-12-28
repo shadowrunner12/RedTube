@@ -474,9 +474,11 @@ class PlayerController(
 
     private suspend fun populateRelatedLikesOnce(items: List<VideoItem>) {
         if (!currentSettings.showDislikes || currentSettings.incognitoMode || items.isEmpty()) return
-        if (_uiState.value.relatedLikes.isNotEmpty()) return
+        val existingLikes = _uiState.value.relatedLikes
+        val targets = items.take(12).filter { it.id !in existingLikes }
+        if (targets.isEmpty()) return
         val map = coroutineScope {
-            items.take(6).map { rv ->
+            targets.map { rv ->
                 async(Dispatchers.IO) {
                     val r = dislikeClient.getDislikes(rv.id)
                     if (r != null && r.likes >= 0) rv.id to r.likes else null
@@ -1218,6 +1220,10 @@ class PlayerController(
 
     fun toggleFullscreen() {
         _uiState.update { it.copy(isFullscreen = !it.isFullscreen) }
+    }
+
+    fun setFullscreen(enabled: Boolean) {
+        _uiState.update { if (it.isFullscreen == enabled) it else it.copy(isFullscreen = enabled) }
     }
 
     fun closePlayer() {

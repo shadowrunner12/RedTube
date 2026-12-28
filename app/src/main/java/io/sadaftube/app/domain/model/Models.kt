@@ -16,6 +16,30 @@ data class VideoItem(
 ) {
     val watchUrl: String
         get() = "https://www.youtube.com/watch?v=$id"
+
+    /**
+     * Returns a crisp 16:9 thumbnail URL (`hq720.jpg`, 1280x720) when the source URL is a low-res
+     * YouTube sidebar thumbnail (`default`, `mqdefault`, or letterboxed `hqdefault`).
+     */
+    fun highResThumbnailUrl(): String {
+        val raw = thumbnailUrl.trim()
+        val isYtImg = raw.contains("i.ytimg.com/vi/") || raw.contains("i.ytimg.com/vi_webp/") || raw.isEmpty()
+        val isLowRes = raw.isEmpty() ||
+            raw.contains("/default.") ||
+            raw.contains("/mqdefault.") ||
+            raw.contains("/hqdefault.") ||
+            raw.contains("hqdefault.jpg") ||
+            raw.contains("mqdefault.jpg")
+        return if (id.length == 11 && isYtImg && isLowRes) {
+            "https://i.ytimg.com/vi/$id/hq720.jpg"
+        } else {
+            raw
+        }
+    }
+
+    /** Secondary 640x480 fallback when `hq720.jpg` is unavailable on older videos. */
+    fun fallbackThumbnailUrl(): String =
+        if (id.length == 11) "https://i.ytimg.com/vi/$id/sddefault.jpg" else thumbnailUrl
 }
 
 data class ChannelItem(

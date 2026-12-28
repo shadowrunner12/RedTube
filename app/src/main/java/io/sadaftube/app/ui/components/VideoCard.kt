@@ -67,10 +67,19 @@ fun VideoCard(
     onPlayAudioOnly: ((VideoItem) -> Unit)? = null,
     onDownloadClick: ((VideoItem) -> Unit)? = null,
     onSaveToPlaylistClick: ((VideoItem) -> Unit)? = null,
+    likeCount: Long = -1L,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var showMenuSheet by remember { mutableStateOf(false) }
+    var thumbFallbackStep by remember(video.id, video.thumbnailUrl) { androidx.compose.runtime.mutableIntStateOf(0) }
+    val activeThumbUrl = remember(video.id, video.thumbnailUrl, thumbFallbackStep) {
+        when (thumbFallbackStep) {
+            0 -> video.highResThumbnailUrl()
+            1 -> video.fallbackThumbnailUrl()
+            else -> video.thumbnailUrl
+        }
+    }
     val isolatedChannel = remember(video.channelName) { BidiUtils.isolate(video.channelName) }
     val durationText = remember(video.durationSeconds, video.isLive) {
         if (video.isLive) "" else BidiUtils.formatDuration(video.durationSeconds)
@@ -81,6 +90,9 @@ fun VideoCard(
         } else {
             stringResource(R.string.views_format, BidiUtils.formatCount(video.viewCount))
         }
+    } else ""
+    val likesText = if (!video.isLive && likeCount >= 0L) {
+        stringResource(R.string.likes_format, BidiUtils.formatCount(likeCount))
     } else ""
 
     Column(
@@ -96,9 +108,16 @@ fun VideoCard(
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
             AsyncImage(
-                model = video.thumbnailUrl,
+                model = activeThumbUrl,
                 contentDescription = video.title,
                 contentScale = ContentScale.Crop,
+                onError = {
+                    if (thumbFallbackStep == 0 && activeThumbUrl != video.thumbnailUrl) {
+                        thumbFallbackStep = 1
+                    } else if (thumbFallbackStep == 1 && activeThumbUrl != video.thumbnailUrl) {
+                        thumbFallbackStep = 2
+                    }
+                },
                 modifier = Modifier.fillMaxSize()
             )
             if (video.isLive) {
@@ -168,6 +187,7 @@ fun VideoCard(
                 val metaParts = buildList {
                     if (isolatedChannel.isNotBlank()) add(isolatedChannel)
                     if (viewsText.isNotBlank()) add(viewsText)
+                    if (likesText.isNotBlank()) add(likesText)
                     if (!video.isLive && video.uploadDate.isNotBlank()) add(BidiUtils.isolate(video.uploadDate))
                 }
                 if (metaParts.isNotEmpty()) {

@@ -122,5 +122,16 @@
 - **Redesigned Player Options Sheets (`YouTubePlayerSheets.kt`)**:
   - Replaced bare `ListItem`/`RadioButton` dialogs with rounded YouTube-style modal bottom sheets (`skipPartiallyExpanded = true`, centered drag handle, grouped rounded cards, trailing values + chevrons, checkmark selection, interactive speed slider with `-`/`+` steppers & presets, sleep timer pill selector, and active red chapter highlight).
 
+## v1.2.5
+- **Crisp HD Thumbnails & Like Counts on Related Videos**:
+  - Added `VideoItem.highResThumbnailUrl()` / `fallbackThumbnailUrl()` (`Models.kt`) upgrading low-res YouTube sidebar thumbnails (`default`, `mqdefault`, `hqdefault`) to `hq720.jpg` (1280×720) with automatic `onError` fallback (`hq720.jpg -> sddefault.jpg -> original`).
+  - Added `likeCount` to `VideoCard`, expanded `PlayerController.populateRelatedLikesOnce` to fetch up to 12 missing items, and wired `state.relatedLikes[relatedVideo.id]` in `FullPlayerSheet`.
+- **Fixed Videos Stuck on 360p Quality Only**:
+  - Root cause: `InnerTubeAccountClient.getSignedInVideoDetails` broke out of the client loop and stripped all `videoOnlyStreams` the moment *any* client failed adaptive probing while its 360p muxed MP4 (`itag 18`) returned 200.
+  - Updated the resolver to prefer MP4 video-only (`480p–720p`) with one alternate video-only retry, save 360p muxed & HLS as fallbacks **without breaking early**, and resolve in strict priority order: **HD Adaptive DASH → Adaptive HLS → 360p Muxed MP4**.
+- **True Edge-to-Edge Landscape Fullscreen (Zero Quality Loss)**:
+  - `MainActivity` now reacts to actual orientation changes (`ORIENTATION_LANDSCAPE` / `ORIENTATION_PORTRAIT`) to auto-enter/exit fullscreen, hides system bars with `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`, and enables `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`.
+  - Added YouTube-style fullscreen **two-finger pinch-to-zoom** (`Initial` pointer pass so single-finger swipes stay untouched) + top-bar **`FitScreen` button** toggling `RESIZE_MODE_FIT` ↔ `RESIZE_MODE_ZOOM` (fills the screen with zero distortion or resolution loss).
+
 
 

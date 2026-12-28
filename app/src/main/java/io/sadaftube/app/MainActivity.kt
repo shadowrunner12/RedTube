@@ -170,11 +170,51 @@ class MainActivity : AppCompatActivity() {
                 appContainer.playerController.updateSettings(settings)
             }
 
+            val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+            var lastOrientation by androidx.compose.runtime.remember {
+                androidx.compose.runtime.mutableIntStateOf(configuration.orientation)
+            }
+            LaunchedEffect(configuration.orientation, playerState.currentVideo != null, playerState.isExpanded) {
+                val curOrient = configuration.orientation
+                if (curOrient != lastOrientation) {
+                    lastOrientation = curOrient
+                    if (playerState.currentVideo != null && playerState.isExpanded) {
+                        if (curOrient == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
+                            appContainer.playerController.setFullscreen(true)
+                        } else if (curOrient == android.content.res.Configuration.ORIENTATION_PORTRAIT) {
+                            appContainer.playerController.setFullscreen(false)
+                        }
+                    }
+                }
+            }
+
             LaunchedEffect(playerState.isFullscreen, settings.autoRotateFullscreen) {
                 requestedOrientation = if (playerState.isFullscreen && settings.autoRotateFullscreen) {
                     ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 } else {
                     ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
+
+                // True edge-to-edge immersive fullscreen (hide system bars + extend into cutout area)
+                val insetsController = androidx.core.view.WindowInsetsControllerCompat(window, window.decorView)
+                if (playerState.isFullscreen) {
+                    insetsController.systemBarsBehavior =
+                        androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    insetsController.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        window.attributes = window.attributes.apply {
+                            layoutInDisplayCutoutMode =
+                                android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                        }
+                    }
+                } else {
+                    insetsController.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        window.attributes = window.attributes.apply {
+                            layoutInDisplayCutoutMode =
+                                android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                        }
+                    }
                 }
             }
 

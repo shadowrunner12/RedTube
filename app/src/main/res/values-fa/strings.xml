@@ -234,4 +234,7 @@
     <string name="video_quality_subtitle">کیفیت برای ویدیوی فعلی</string>
     <string name="normal_speed">عادی</string>
     <string name="about_channel">کانال</string>
+    <string name="zoomed_to_fill">پر کردن صفحه</string>
+    <string name="original_aspect">اندازه اصلی</string>
+    <string name="toggle_zoom_fill">تنظیم اندازه صفحه</string>
 </resources>
