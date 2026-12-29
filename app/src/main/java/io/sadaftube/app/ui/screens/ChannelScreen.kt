@@ -74,6 +74,7 @@ fun ChannelScreen(
     onDownloadVideo: ((VideoItem) -> Unit)? = null,
     onSaveToPlaylist: ((VideoItem) -> Unit)? = null,
     onToggleSubscribe: ((String, Boolean) -> Unit)? = null,
+    accountChannelSubscribedLoader: (suspend (String) -> Boolean?)? = null,
     modifier: Modifier = Modifier
 ) {
     var details by remember { mutableStateOf<ChannelDetails?>(null) }
@@ -90,7 +91,19 @@ fun ChannelScreen(
             isLoading = true
             errorMessage = null
             extractorService.getChannelDetails(channelIdOrUrl)
-                .onSuccess { details = it }
+                .onSuccess { d ->
+                    details = d
+                    if (accountChannelSubscribedLoader != null && d.channel.id.isNotBlank()) {
+                        launch {
+                            val remoteSub = runCatching { accountChannelSubscribedLoader.invoke(d.channel.id) }.getOrNull()
+                            if (remoteSub == true) {
+                                libraryRepository.subscribe(d.channel)
+                            } else if (remoteSub == false) {
+                                libraryRepository.unsubscribe(d.channel.id)
+                            }
+                        }
+                    }
+                }
                 .onFailure { errorMessage = it.localizedMessage ?: "Could not load channel" }
             isLoading = false
         }

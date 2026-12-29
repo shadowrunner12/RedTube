@@ -156,6 +156,21 @@
   - Added `setChannelSubscribed(channelId, subscribed)` calling `/youtubei/v1/subscription/subscribe` and `/unsubscribe`, wired to Subscribe/Unsubscribe button clicks in `ChannelScreen` and `FullPlayerSheet`.
   - Fixed a nested `/*` inside the KDoc comment above `setChannelSubscribed` and added 4 unit tests in `HomeFeedAndSubscriptionsTest.kt` (52/52 total passing).
 
+## v1.2.8
+- **Root-Cause Fix for 360p-Only Quality on VPN/Signed-In Accounts**:
+  - User diagnostic screenshot proved all 6 unauthenticated mobile/VR/TV clients hit `LOGIN_REQUIRED / Sign in` on VPN IPs, `tv_downgraded` hit YouTube's server-side `UNPLAYABLE / The page needs to be reloaded` (`yt-dlp#17389`), and `web_safari` returned SABR-only adaptiveFormats + HTTP 403 on HLS chunks (leaving only 360p `itag 18`).
+  - Added on-device `WebViewPoTokenProvider.kt` (offline Android WebView BotGuard PO Token minter on `https://www.youtube.com` using existing `OkHttpClient`, zero new deps) to mint per-video BotGuard `&pot=` tokens and `serviceIntegrityDimensions.poToken`.
+  - Added signed-in **`WEB_REMIX`** (`music.youtube.com`, `1.20260804.16.00`, live-verified to return decipherable `144p..2160p` `adaptiveFormats` with `HTTP 206` at both `0..2KB` and `2MB+`) and **`WEB_CREATOR`** (`1.20260708.06.00`) ahead of `web_safari`/`tv_downgraded`, parameterized `buildFullAuthHeader(..., origin)` for `https://music.youtube.com`, aligned `YouTubePlaybackHttp` `Origin`/`Referer` headers, and added a 10-minute `unauthBotCheckCooldownUntilMs` after 2 consecutive `LOGIN_REQUIRED`s so VPN sessions skip straight to signed-in HD.
+- **Exact Live Subscribed Status on Video Playing Page & Channel Page**:
+  - Upgraded `InnerTubeAccountClient.parseWatchNextMetaJson()` (`/youtubei/v1/next`) to read `subscribeButtonRenderer.subscribed` + `channelId` and `frameworkUpdates.entityBatchUpdate.mutations[*].payload.subscriptionStateEntity.subscribed` directly from YouTube for every opened video.
+  - Exposed `PlayerUiState.isSubscribedFromAccount` (wired into `FullPlayerSheet` with instant optimistic updates on Subscribe/Unsubscribe taps) and synced YouTube's true subscribed state into Room (`PlayerController.ensureRelatedVideosLoaded`).
+  - Added `InnerTubeAccountClient.isChannelSubscribed(channelId)` for `ChannelScreen`, and expanded `getSubscribedChannels()` to also parse `gridChannelRenderer` and merge `/youtubei/v1/guide` `guideEntryRenderer` entries.
+- **Home Feed & Watch-History Sync Improvements**:
+  - Swapped `s.youtube.com` → `www.youtube.com` in `buildVideostatsUrl()` (matching `Origin`/`SAPISIDHASH`), added `c=WEB`/`cver`, and flushed final `final=1` watchtime pings on playback end/switch/close.
+  - Merged signed-in YouTube `FEhistory` IDs with local Room `watch_history` IDs in `MainActivity` so videos watched in the official YouTube app are also filtered out of Home; parsed modern `chipViewModel` chips in `parseAccountHomePageJson()` and lowered Home `ON_RESUME` auto-refresh cooldown to 15s.
+  - Expanded unit test suite to 56/56 passing tests.
+
+
 
 
 

@@ -119,7 +119,9 @@ object YouTubePlaybackHttp {
                 val isWebUrl = runCatching { YoutubeParsingHelper.isWebStreamingUrl(targetUrl) }.getOrDefault(false) ||
                     clientParam == "WEB" || clientParam == "MWEB" || clientParam == "TVHTML5" ||
                     clientParam == "TVHTML5_SIMPLY_EMBEDDED_PLAYER" || clientParam == "TVHTML5_SIMPLY" ||
-                    clientParam == "WEB_EMBEDDED_PLAYER" || clientParam == "WEB_REMIX"
+                    clientParam == "WEB_EMBEDDED_PLAYER" || clientParam == "WEB_REMIX" ||
+                    clientParam == "WEB_CREATOR"
+                val webOrigin = if (clientParam == "WEB_REMIX") "https://music.youtube.com" else YOUTUBE_ORIGIN
 
                 fun buildAttempt(usePost: Boolean): Request {
                     val b = req.newBuilder()
@@ -130,8 +132,8 @@ object YouTubePlaybackHttp {
                     }
                     if (isWebUrl) {
                         b.header("TE", "trailers")
-                        b.header("Origin", YOUTUBE_ORIGIN)
-                        b.header("Referer", YOUTUBE_ORIGIN)
+                        b.header("Origin", webOrigin)
+                        b.header("Referer", "$webOrigin/")
                         b.header("Sec-Fetch-Dest", "empty")
                         b.header("Sec-Fetch-Mode", "cors")
                         b.header("Sec-Fetch-Site", "cross-site")

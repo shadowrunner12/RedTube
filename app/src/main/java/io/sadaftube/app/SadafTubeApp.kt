@@ -47,8 +47,12 @@ class AppContainer(application: Application) {
         io.sadaftube.app.data.extractor.YouTubeCipherSolver(okHttpClient, application.cacheDir)
     }
 
+    val poTokenProvider: io.sadaftube.app.data.auth.WebViewPoTokenProvider by lazy {
+        io.sadaftube.app.data.auth.WebViewPoTokenProvider(application, okHttpClient)
+    }
+
     val accountClient: InnerTubeAccountClient by lazy {
-        InnerTubeAccountClient(okHttpClient, sessionStore, cipherSolver)
+        InnerTubeAccountClient(okHttpClient, sessionStore, cipherSolver, poTokenProvider)
     }
 
     val commentClient: io.sadaftube.app.data.auth.InnerTubeCommentClient by lazy {
@@ -128,8 +132,8 @@ class AppContainer(application: Application) {
             onReportWatchStart = { videoId ->
                 if (!isIncognitoActive) accountClient.reportPlaybackStart(videoId) else null
             },
-            onReportWatchProgress = { tracking, posSec, durSec ->
-                if (!isIncognitoActive) accountClient.reportWatchProgress(tracking, posSec, durSec)
+            onReportWatchProgress = { tracking, posSec, durSec, isFinal ->
+                if (!isIncognitoActive) accountClient.reportWatchProgress(tracking, posSec, durSec, isFinal = isFinal)
             },
             onResetNetworkState = {
                 accountClient.resetNetworkState()

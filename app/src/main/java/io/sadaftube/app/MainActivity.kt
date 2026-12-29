@@ -346,7 +346,13 @@ private fun SadafTubeRoot(
     val recentSearches by container.settingsRepository.recentSearchesFlow.collectAsState(initial = emptyList())
     val localPlaylists by container.libraryRepository.observePlaylists().collectAsState(initial = emptyList())
     val watchHistory by container.libraryRepository.observeHistory().collectAsState(initial = emptyList())
-    val watchedVideoIds = remember(watchHistory) { watchHistory.map { it.id }.toHashSet() }
+    var accountHistoryIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val watchedVideoIds = remember(watchHistory, accountHistoryIds) {
+        val merged = HashSet<String>(watchHistory.size + accountHistoryIds.size)
+        watchHistory.forEach { merged.add(it.id) }
+        merged.addAll(accountHistoryIds)
+        merged
+    }
 
     LaunchedEffect(pendingPlaylistDeepLink) {
         if (!pendingPlaylistDeepLink.isNullOrBlank()) {
@@ -378,16 +384,30 @@ private fun SadafTubeRoot(
         }
     }
 
-    // Automatically sync signed-in YouTube subscriptions into Room so ChannelScreen and Player show "Subscribed"
+    // Automatically sync signed-in YouTube subscriptions and recent account watch history
+    // so ChannelScreen/Player show "Subscribed" and Home hides videos watched in the official YouTube app too
     LaunchedEffect(isSignedIn, session?.sapisid) {
         if (isSignedIn) {
-            runCatching {
-                container.accountClient.getSubscribedChannels().onSuccess { channels ->
-                    if (channels.isNotEmpty()) {
-                        container.libraryRepository.importSubscriptions(channels)
+            launch {
+                runCatching {
+                    container.accountClient.getSubscribedChannels().onSuccess { channels ->
+                        if (channels.isNotEmpty()) {
+                            container.libraryRepository.importSubscriptions(channels)
+                        }
                     }
                 }
             }
+            launch {
+                runCatching {
+                    container.accountClient.getHistoryFeed().onSuccess { historyVideos ->
+                        if (historyVideos.isNotEmpty()) {
+                            accountHistoryIds = historyVideos.map { it.id }.toHashSet()
+                        }
+                    }
+                }
+            }
+        } else {
+            accountHistoryIds = emptySet()
         }
     }
 
@@ -673,11 +693,14 @@ private fun SadafTubeRoot(
                         onPlayAudioOnly = playVideoAudioOnly,
                         onDownloadVideo = { downloadTarget = it },
                         onSaveToPlaylist = { saveToPlaylistTarget = it },
-                        onToggleSubscribe = { chId, sub ->
+                        onToggleSubscribe = { targetChId, sub ->
                             if (isSignedIn) {
-                                scope.launch { container.accountClient.setChannelSubscribed(chId, sub) }
+                                scope.launch { container.accountClient.setChannelSubscribed(targetChId, sub) }
                             }
-                        }
+                        },
+                        accountChannelSubscribedLoader = if (isSignedIn) {
+                            { targetChId -> container.accountClient.isChannelSubscribed(targetChId) }
+                        } else null
                     )
                 }
                 composable(
@@ -836,6 +859,7 @@ private fun SadafTubeRoot(
                     }
                 },
                 onToggleSubscribe = { chId, sub ->
+                    container.playerController.setSubscribedState(sub)
                     if (isSignedIn) {
                         scope.launch { container.accountClient.setChannelSubscribed(chId, sub) }
                     }

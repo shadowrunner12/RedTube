@@ -229,7 +229,8 @@ fun FullPlayerOverlay(
         }
     }
 
-    val isSubscribed by libraryRepository.observeIsSubscribed(video.channelId).collectAsState(initial = false)
+    val isSubscribedLocal by libraryRepository.observeIsSubscribed(video.channelId).collectAsState(initial = false)
+    val isSubscribed = state.isSubscribedFromAccount ?: isSubscribedLocal
     val playlists by libraryRepository.observePlaylists().collectAsState(initial = emptyList())
 
     val activeQualityPillLabel = when {

@@ -316,12 +316,12 @@ fun HomeScreen(
         }
     }
 
-    // Auto-refresh Home when re-entering the app (like the official YouTube app) after >= 30s away
+    // Auto-refresh Home when re-entering the app (like the official YouTube app) after >= 15s away
     DisposableEffect(lifecycleOwner, useAccountHome) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME && lastLoadedAtMs > 0L && !isLoading && !isRefreshing) {
                 val elapsed = System.currentTimeMillis() - lastLoadedAtMs
-                if (elapsed >= 30_000L) {
+                if (elapsed >= 15_000L) {
                     loadFeed(refresh = true, keepChips = false)
                 }
             }

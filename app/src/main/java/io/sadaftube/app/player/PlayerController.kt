@@ -101,7 +101,8 @@ data class PlayerUiState(
     val isFullscreen: Boolean = false,
     val errorMessage: String? = null,
     val relatedLikes: Map<String, Long> = emptyMap(),
-    val sleepTimerEndMs: Long = 0L
+    val sleepTimerEndMs: Long = 0L,
+    val isSubscribedFromAccount: Boolean? = null
 ) {
     val hasActiveQueue: Boolean
         get() = queueVideos.isNotEmpty()
@@ -124,7 +125,7 @@ class PlayerController(
     private val commentClient: io.sadaftube.app.data.auth.InnerTubeCommentClient? = null,
     private val isSignedIn: () -> Boolean = { false },
     private val onReportWatchStart: (suspend (String) -> io.sadaftube.app.data.auth.PlaybackTrackingInfo?)? = null,
-    private val onReportWatchProgress: (suspend (io.sadaftube.app.data.auth.PlaybackTrackingInfo, Long, Long) -> Unit)? = null,
+    private val onReportWatchProgress: (suspend (io.sadaftube.app.data.auth.PlaybackTrackingInfo, Long, Long, Boolean) -> Unit)? = null,
     private val onResetNetworkState: (() -> Unit)? = null,
     private val onRotateNetworkFamily: (() -> String)? = null
 ) {
@@ -242,6 +243,7 @@ class PlayerController(
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
+                    flushFinalWatchProgress()
                     val state = _uiState.value
                     if (state.loopVideo) {
                         exoPlayer.seekTo(0L)
@@ -389,7 +391,7 @@ class PlayerController(
                                 lastWatchtimePingPosSec = posSec
                                 val durSec = (dur / 1000L).coerceAtLeast(curVid.durationSeconds.coerceAtLeast(0L))
                                 launch(Dispatchers.IO) {
-                                    runCatching { onReportWatchProgress.invoke(tracking, posSec, durSec) }
+                                    runCatching { onReportWatchProgress.invoke(tracking, posSec, durSec, false) }
                                 }
                             }
                         }
@@ -514,26 +516,61 @@ class PlayerController(
             } else emptyList()
         }
 
+        var syncChannelId = ""
+        var syncChannelName = ""
+        var syncChannelAvatar: String? = null
+        var syncSubCount = -1L
+        val remoteSubscribed = if (isSignedIn()) meta?.isSubscribed else null
+
         _uiState.update { state ->
             if (state.currentVideo?.id != video.id) return@update state
             val metaDate = meta?.publishDate?.takeIf { it.isNotBlank() } ?: meta?.relativeDate.orEmpty()
+            val resolvedChId = state.currentVideo.channelId.ifBlank { meta?.channelId.orEmpty() }
+            val resolvedChUrl = state.currentVideo.channelUrl.ifBlank {
+                if (resolvedChId.isNotBlank()) "https://www.youtube.com/channel/$resolvedChId" else ""
+            }
             val enrichedVideo = state.currentVideo.copy(
+                channelId = resolvedChId,
+                channelUrl = resolvedChUrl,
                 channelAvatarUrl = state.currentVideo.channelAvatarUrl?.takeIf { it.isNotBlank() } ?: meta?.channelAvatarUrl,
                 uploadDate = state.currentVideo.uploadDate.ifBlank { metaDate }
             )
+            val resolvedSubCount = (state.streamDetails?.subscriberCount ?: -1L).takeIf { it >= 0 } ?: (meta?.subscriberCount ?: -1L)
+            syncChannelId = enrichedVideo.channelId
+            syncChannelName = enrichedVideo.channelName
+            syncChannelAvatar = enrichedVideo.channelAvatarUrl
+            syncSubCount = resolvedSubCount
             val enrichedDetails = state.streamDetails?.let { det ->
                 det.copy(
                     video = enrichedVideo,
                     likeCount = if (det.likeCount >= 0) det.likeCount else (meta?.likeCount ?: -1L),
-                    subscriberCount = if (det.subscriberCount >= 0) det.subscriberCount else (meta?.subscriberCount ?: -1L)
+                    subscriberCount = resolvedSubCount
                 )
             }
             state.copy(
                 currentVideo = enrichedVideo,
                 streamDetails = enrichedDetails,
                 relatedVideos = if (state.relatedVideos.isEmpty()) resolvedList else state.relatedVideos,
-                relatedLoading = false
+                relatedLoading = false,
+                isSubscribedFromAccount = state.isSubscribedFromAccount ?: remoteSubscribed
             )
+        }
+        if (remoteSubscribed != null && syncChannelId.isNotBlank()) {
+            runCatching {
+                if (remoteSubscribed) {
+                    libraryRepository.subscribe(
+                        io.sadaftube.app.domain.model.ChannelItem(
+                            id = syncChannelId,
+                            name = syncChannelName.ifBlank { syncChannelId },
+                            url = "https://www.youtube.com/channel/$syncChannelId",
+                            avatarUrl = syncChannelAvatar,
+                            subscriberCount = syncSubCount
+                        )
+                    )
+                } else {
+                    libraryRepository.unsubscribe(syncChannelId)
+                }
+            }
         }
         if (resolvedList.isNotEmpty()) {
             populateRelatedLikesOnce(resolvedList)
@@ -649,6 +686,7 @@ class PlayerController(
     ) {
         loadJob?.cancel()
         commentsJob?.cancel()
+        flushFinalWatchProgress()
         // Immediately stop any previous MediaSource so stale errors never trigger WebPlayer fallback on the new video
         exoPlayer.playWhenReady = false
         exoPlayer.stop()
@@ -708,7 +746,8 @@ class PlayerController(
                 isPlaying = false,
                 isExpanded = expand,
                 errorMessage = null,
-                durationMs = (video.durationSeconds.coerceAtLeast(0L)) * 1000L
+                durationMs = (video.durationSeconds.coerceAtLeast(0L)) * 1000L,
+                isSubscribedFromAccount = null
             )
         }
 
@@ -746,9 +785,12 @@ class PlayerController(
 
             val result = extractorService.getVideoDetails(video.id)
             result.onSuccess { details ->
+                val cur = _uiState.value.currentVideo
                 val mergedVideo = details.video.copy(
-                    channelAvatarUrl = details.video.channelAvatarUrl ?: _uiState.value.currentVideo?.channelAvatarUrl,
-                    uploadDate = details.video.uploadDate.ifBlank { _uiState.value.currentVideo?.uploadDate.orEmpty() }
+                    channelId = details.video.channelId.ifBlank { cur?.channelId.orEmpty() },
+                    channelUrl = details.video.channelUrl.ifBlank { cur?.channelUrl.orEmpty() },
+                    channelAvatarUrl = details.video.channelAvatarUrl ?: cur?.channelAvatarUrl,
+                    uploadDate = details.video.uploadDate.ifBlank { cur?.uploadDate.orEmpty() }
                 )
                 val mergedDetails = details.copy(video = mergedVideo)
                 _uiState.update {
@@ -1235,7 +1277,27 @@ class PlayerController(
         _uiState.update { if (it.isFullscreen == enabled) it else it.copy(isFullscreen = enabled) }
     }
 
+    fun setSubscribedState(subscribed: Boolean) {
+        _uiState.update { it.copy(isSubscribedFromAccount = subscribed) }
+    }
+
+    private fun flushFinalWatchProgress() {
+        val tracking = activeWatchTracking ?: return
+        val report = onReportWatchProgress ?: return
+        val curVid = _uiState.value.currentVideo
+        if (_uiState.value.isOfflinePlayback || currentSettings.incognitoMode || !isSignedIn()) return
+        val posSec = (exoPlayer.currentPosition.coerceAtLeast(0L) / 1000L)
+        if (posSec < 2L) return
+        val durSec = (exoPlayer.duration.coerceAtLeast(0L) / 1000L)
+            .coerceAtLeast(curVid?.durationSeconds?.coerceAtLeast(0L) ?: 0L)
+        activeWatchTracking = null
+        scope.launch(Dispatchers.IO) {
+            runCatching { report.invoke(tracking, posSec, durSec, true) }
+        }
+    }
+
     fun closePlayer() {
+        flushFinalWatchProgress()
         loadJob?.cancel()
         commentsJob?.cancel()
         skipToastJob?.cancel()
