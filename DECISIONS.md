@@ -144,5 +144,18 @@
   - Defaulted `zoomToFill = true` (`AspectRatioFrameLayout.RESIZE_MODE_ZOOM`) in `FullPlayerSheet` so clicking Fullscreen immediately fills wide 19.5:9/20:9 displays with zero black bars on left/right while keeping exact resolution and zero stretching (pinch-in or top-bar `FitScreen` button toggles back to `Original`).
   - Upgraded fullscreen cutout mode to `LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS` on Android 11+ (API 30+), falling back to `SHORT_EDGES` on API 28–29.
 
+## v1.2.7
+- **Real Signed-In YouTube Home Feed (`FEwhat_to_watch`)**:
+  - Replaced fake `accVideos.shuffled()` refreshes and hardcoded search-query pagination with real InnerTube `FEwhat_to_watch` `continuation` scroll pagination (`InnerTubeAccountClient.getAccountHomePage`, `AccountHomePage`, `HomeFeedChip`, `parseAccountHomePageJson`).
+  - Wired real personalized `feedFilterChipBarRenderer` chips (BiDi-safe with `BidiUtils.isolate`), deduplication, local `watch_history` video filtering (including live removal as videos are watched), `LifecycleEventObserver` `ON_RESUME` auto-refresh (30s cooldown), and explicit error state instead of silently falling back to hardcoded searches.
+- **Improved Watch-History `videostats` Sync**:
+  - Rewrote `buildVideostatsUrl()` to merge/replace query parameters via OkHttp `HttpUrl` (`toHttpUrlOrNull()?.newBuilder()?.setQueryParameter(...)`) so duplicate parameters are eliminated.
+  - Added missing `X-Goog-Api-Format-Version: 2`, `X-Youtube-Client-Name: 1`, and `X-Youtube-Client-Version` headers to `pingReq` and `reportWatchProgress`.
+- **Signed-In YouTube Subscriptions Sync**:
+  - Added `getSubscribedChannels()` (paging `FEchannels` up to 10 pages via `parseChannelsFromBrowseJson`) and synced subscribed channels into the local Room `subscriptions` table on launch/sign-in in `MainActivity` so `ChannelScreen` and `FullPlayerSheet` accurately display `"Subscribed"`.
+  - Added `setChannelSubscribed(channelId, subscribed)` calling `/youtubei/v1/subscription/subscribe` and `/unsubscribe`, wired to Subscribe/Unsubscribe button clicks in `ChannelScreen` and `FullPlayerSheet`.
+  - Fixed a nested `/*` inside the KDoc comment above `setChannelSubscribed` and added 4 unit tests in `HomeFeedAndSubscriptionsTest.kt` (52/52 total passing).
+
+
 
 

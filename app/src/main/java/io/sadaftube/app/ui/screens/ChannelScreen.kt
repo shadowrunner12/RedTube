@@ -73,6 +73,7 @@ fun ChannelScreen(
     onPlayAudioOnly: ((VideoItem) -> Unit)? = null,
     onDownloadVideo: ((VideoItem) -> Unit)? = null,
     onSaveToPlaylist: ((VideoItem) -> Unit)? = null,
+    onToggleSubscribe: ((String, Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var details by remember { mutableStateOf<ChannelDetails?>(null) }
@@ -206,8 +207,13 @@ fun ChannelScreen(
                             Surface(
                                 onClick = {
                                     scope.launch {
-                                        if (isSubscribed) libraryRepository.unsubscribe(ch.id)
-                                        else libraryRepository.subscribe(ch)
+                                        if (isSubscribed) {
+                                            libraryRepository.unsubscribe(ch.id)
+                                            onToggleSubscribe?.invoke(ch.id, false)
+                                        } else {
+                                            libraryRepository.subscribe(ch)
+                                            onToggleSubscribe?.invoke(ch.id, true)
+                                        }
                                     }
                                 },
                                 shape = CircleShape,

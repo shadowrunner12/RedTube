@@ -154,6 +154,7 @@ fun FullPlayerOverlay(
     onOpenSettings: () -> Unit,
     onSignIn: (() -> Unit)? = null,
     onToggleLike: ((String, Boolean) -> Unit)? = null,
+    onToggleSubscribe: ((String, Boolean) -> Unit)? = null,
     onToggleAutoplay: (Boolean) -> Unit = {},
     onSeekTo: (Long) -> Unit = {},
     onLoadComments: () -> Unit = {},
@@ -865,7 +866,12 @@ fun FullPlayerOverlay(
                                         Spacer(modifier = Modifier.width(8.dp))
                                         if (isSubscribed) {
                                             Surface(
-                                                onClick = { scope.launch { libraryRepository.unsubscribe(video.channelId) } },
+                                                onClick = {
+                                                    scope.launch {
+                                                        libraryRepository.unsubscribe(video.channelId)
+                                                        onToggleSubscribe?.invoke(video.channelId, false)
+                                                    }
+                                                },
                                                 shape = CircleShape,
                                                 color = MaterialTheme.colorScheme.surfaceContainerHigh
                                             ) {
@@ -889,6 +895,7 @@ fun FullPlayerOverlay(
                                                                 subscriberCount = state.streamDetails?.subscriberCount ?: -1L
                                                             )
                                                         )
+                                                        onToggleSubscribe?.invoke(video.channelId, true)
                                                     }
                                                 },
                                                 shape = CircleShape,

@@ -1,6 +1,7 @@
 package io.sadaftube.app.data.auth
 
 import io.sadaftube.app.data.extractor.OkHttpDownloader
+import io.sadaftube.app.domain.model.ChannelItem
 import io.sadaftube.app.domain.model.StreamOption
 import io.sadaftube.app.domain.model.VideoItem
 import io.sadaftube.app.domain.model.VideoStreamDetails
@@ -17,6 +18,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -47,12 +49,24 @@ data class PlaybackTrackingInfo(
     val startedAtMs: Long = System.currentTimeMillis()
 )
 
+data class HomeFeedChip(
+    val label: String,
+    val continuationToken: String? = null,
+    val isSelected: Boolean = false
+)
+
+data class AccountHomePage(
+    val videos: List<VideoItem> = emptyList(),
+    val chips: List<HomeFeedChip> = emptyList(),
+    val continuationToken: String? = null
+)
+
 /**
  * Authenticated & non-POT YouTube InnerTube client for:
  * 1. Account profile (avatar, display name, @handle/email) via /youtubei/v1/account/account_menu
- * 2. Signed-in Account Home, Subscriptions, and History feeds (videoRenderer + lockupViewModel)
+ * 2. Signed-in Account Home (`FEwhat_to_watch` + real chips + continuations), Subscriptions, and History feeds
  * 3. Video & Shorts stream extraction via /youtubei/v1/player + QuackJS cipher/n solver + /youtubei/v1/next
- * 4. Like / Unlike video via /youtubei/v1/like/like and /youtubei/v1/like/removelike
+ * 4. Like / Unlike video & Subscribe / Unsubscribe channel
  */
 class InnerTubeAccountClient(
     private val okHttpClient: OkHttpClient,
@@ -69,6 +83,8 @@ class InnerTubeAccountClient(
         private const val ACCOUNT_MENU_URL = "https://www.youtube.com/youtubei/v1/account/account_menu?prettyPrint=false"
         private const val LIKE_URL = "https://www.youtube.com/youtubei/v1/like/like?prettyPrint=false"
         private const val REMOVE_LIKE_URL = "https://www.youtube.com/youtubei/v1/like/removelike?prettyPrint=false"
+        private const val SUBSCRIBE_URL = "https://www.youtube.com/youtubei/v1/subscription/subscribe?prettyPrint=false"
+        private const val UNSUBSCRIBE_URL = "https://www.youtube.com/youtubei/v1/subscription/unsubscribe?prettyPrint=false"
         private const val WEB_CLIENT_VERSION = "2.20260805.01.00"
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
         private val DURATION_BADGE_REGEX = Regex("""^\d{1,2}:\d{2}(?::\d{2})?$""")
@@ -581,7 +597,7 @@ class InnerTubeAccountClient(
             return parsed?.let { (it * mult).toLong() } ?: -1L
         }
 
-        /** Builds a YouTube videostats playback/watchtime URL from `playbackTracking.*.baseUrl`. */
+        /** Builds a YouTube videostats playback/watchtime URL without duplicating parameters already present in `baseUrl`. */
         internal fun buildVideostatsUrl(
             baseUrl: String,
             cpn: String,
@@ -592,24 +608,153 @@ class InnerTubeAccountClient(
         ): String? {
             val clean = baseUrl.trim()
             if (!clean.startsWith("https://") || !clean.contains("youtube.com/")) return null
-            val sep = if (clean.contains("?")) "&" else "?"
-            val params = buildList {
-                add("ver=2")
-                add("ns=yt")
-                add("el=detailpage")
-                add("cpn=$cpn")
-                add("cmt=${currentTimeSec.coerceAtLeast(0L)}")
-                add("rt=${elapsedRealSec.coerceAtLeast(1L)}")
-                add("fmt=18")
-                if (durationSec > 0L) add("len=$durationSec")
-                if (isWatchtime) {
-                    add("st=0")
-                    add("et=${currentTimeSec.coerceAtLeast(0L)}")
-                    add("state=playing")
-                    add("final=0")
-                }
+            val parsed = clean.toHttpUrlOrNull() ?: return null
+            val b = parsed.newBuilder()
+                .setQueryParameter("ver", "2")
+                .setQueryParameter("ns", parsed.queryParameter("ns") ?: "yt")
+                .setQueryParameter("el", parsed.queryParameter("el") ?: "detailpage")
+                .setQueryParameter("cpn", cpn)
+                .setQueryParameter("cmt", currentTimeSec.coerceAtLeast(0L).toString())
+                .setQueryParameter("rt", elapsedRealSec.coerceAtLeast(1L).toString())
+                .setQueryParameter("fmt", parsed.queryParameter("fmt") ?: "18")
+            if (durationSec > 0L) b.setQueryParameter("len", durationSec.toString())
+            if (isWatchtime) {
+                b.setQueryParameter("st", "0")
+                    .setQueryParameter("et", currentTimeSec.coerceAtLeast(0L).toString())
+                    .setQueryParameter("state", "playing")
+                    .setQueryParameter("final", "0")
             }
-            return "$clean$sep${params.joinToString("&")}"
+            return b.build().toString()
+        }
+
+        /**
+         * Parses a signed-in `FEwhat_to_watch` (or chip/scroll continuation) InnerTube `/browse` JSON response
+         * into real videos, real personalized topic chips, and the feed-level scroll continuation token.
+         */
+        internal fun parseAccountHomePageJson(rawJson: String): AccountHomePage {
+            val root = runCatching { Json.parseToJsonElement(rawJson) }.getOrNull() ?: return AccountHomePage()
+            val collected = LinkedHashMap<String, VideoItem>()
+            traverseForVideos(root, collected)
+
+            val chips = mutableListOf<HomeFeedChip>()
+            val chipBar = findObjectByKey(root, "feedFilterChipBarRenderer")
+            (chipBar?.get("contents") as? JsonArray)?.forEach { item ->
+                val chipObj = (item as? JsonObject)?.get("chipCloudChipRenderer") as? JsonObject ?: return@forEach
+                val label = readText(chipObj["text"])?.trim().orEmpty()
+                if (label.isEmpty()) return@forEach
+                val token = extractContinuationTokenFromEndpoint(chipObj["navigationEndpoint"] as? JsonObject)
+                val selected = chipObj["isSelected"]?.jsonPrimitive?.contentOrNull == "true"
+                chips.add(HomeFeedChip(label = label, continuationToken = token, isSelected = selected))
+            }
+
+            val continuationToken = extractFeedContinuationToken(root)
+            return AccountHomePage(
+                videos = collected.values.toList(),
+                chips = chips,
+                continuationToken = continuationToken
+            )
+        }
+
+        /**
+         * Parses subscribed channels (`channelRenderer` entries) and the next continuation token
+         * from a signed-in `FEchannels` InnerTube `/browse` response.
+         */
+        internal fun parseChannelsFromBrowseJson(rawJson: String): Pair<List<ChannelItem>, String?> {
+            val root = runCatching { Json.parseToJsonElement(rawJson) }.getOrNull() ?: return emptyList<ChannelItem>() to null
+            val collected = LinkedHashMap<String, ChannelItem>()
+            traverseForChannels(root, collected)
+            val token = extractFeedContinuationToken(root)
+            return collected.values.toList() to token
+        }
+
+        private fun traverseForChannels(element: JsonElement, out: MutableMap<String, ChannelItem>) {
+            when (element) {
+                is JsonObject -> {
+                    (element["channelRenderer"] as? JsonObject)?.let { r ->
+                        val id = r["channelId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                        val name = readText(r["title"]).orEmpty()
+                        if (id != null) {
+                            val avatarRaw = r["thumbnail"]?.jsonObject?.get("thumbnails")?.jsonArray
+                                ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+                            val avatar = when {
+                                avatarRaw.isNullOrBlank() -> null
+                                avatarRaw.startsWith("//") -> "https:$avatarRaw"
+                                else -> avatarRaw
+                            }
+                            val subText = readText(r["subscriberCountText"]) ?: readText(r["videoCountText"])
+                            out.putIfAbsent(
+                                id,
+                                ChannelItem(
+                                    id = id,
+                                    name = name.ifBlank { id },
+                                    url = "https://www.youtube.com/channel/$id",
+                                    avatarUrl = avatar,
+                                    subscriberCount = parseSubscriberCount(subText)
+                                )
+                            )
+                        }
+                    }
+                    for ((_, value) in element) {
+                        traverseForChannels(value, out)
+                    }
+                }
+                is JsonArray -> {
+                    for (item in element) {
+                        traverseForChannels(item, out)
+                    }
+                }
+                else -> Unit
+            }
+        }
+
+        private fun extractContinuationTokenFromEndpoint(endpoint: JsonObject?): String? {
+            if (endpoint == null) return null
+            (endpoint["continuationCommand"] as? JsonObject)
+                ?.get("token")?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() }
+                ?.let { return it }
+            val commands = (endpoint["commandExecutorCommand"] as? JsonObject)
+                ?.get("commands") as? JsonArray
+            commands?.forEach { cmd ->
+                val obj = cmd as? JsonObject ?: return@forEach
+                (obj["continuationCommand"] as? JsonObject)
+                    ?.get("token")?.jsonPrimitive?.contentOrNull
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { return it }
+            }
+            return null
+        }
+
+        private fun extractContinuationTokenFromItems(items: JsonArray?): String? {
+            if (items == null) return null
+            for (i in items.size - 1 downTo 0) {
+                val obj = items[i] as? JsonObject ?: continue
+                val cont = obj["continuationItemRenderer"] as? JsonObject ?: continue
+                val token = extractContinuationTokenFromEndpoint(cont["continuationEndpoint"] as? JsonObject)
+                if (!token.isNullOrBlank()) return token
+            }
+            return null
+        }
+
+        /** Finds the main feed-level scroll continuation token (never nested comment/sidebar tokens). */
+        private fun extractFeedContinuationToken(root: JsonElement): String? {
+            val rootObj = root as? JsonObject ?: return null
+            // 1. Continuation / chip responses use onResponseReceivedActions
+            (rootObj["onResponseReceivedActions"] as? JsonArray)?.forEach { action ->
+                val aObj = action as? JsonObject ?: return@forEach
+                val appendItems = (aObj["appendContinuationItemsAction"] as? JsonObject)?.get("continuationItems") as? JsonArray
+                extractContinuationTokenFromItems(appendItems)?.let { return it }
+                val reloadItems = (aObj["reloadContinuationItemsCommand"] as? JsonObject)?.get("continuationItems") as? JsonArray
+                extractContinuationTokenFromItems(reloadItems)?.let { return it }
+            }
+            // 2. Initial browse responses place feed items in richGridRenderer or sectionListRenderer
+            val richGrid = findObjectByKey(rootObj, "richGridRenderer")
+            extractContinuationTokenFromItems(richGrid?.get("contents") as? JsonArray)?.let { return it }
+            val sectionList = findObjectByKey(rootObj, "sectionListRenderer")
+            extractContinuationTokenFromItems(sectionList?.get("contents") as? JsonArray)?.let { return it }
+            val grid = findObjectByKey(rootObj, "gridRenderer")
+            extractContinuationTokenFromItems(grid?.get("items") as? JsonArray)?.let { return it }
+            return null
         }
 
         /** Parses `#EXT-X-STREAM-INF` entries from a YouTube HLS master playlist into selectable [StreamOption]s. */
@@ -1427,6 +1572,9 @@ class InnerTubeAccountClient(
                 .header("Authorization", authHeader)
                 .header("X-Origin", ORIGIN)
                 .header("X-Goog-AuthUser", "0")
+                .header("X-Goog-Api-Format-Version", "2")
+                .header("X-Youtube-Client-Name", "1")
+                .header("X-Youtube-Client-Version", WEB_CLIENT_VERSION)
                 .build()
             trackingClient.newCall(pingReq).execute().close()
 
@@ -1476,6 +1624,9 @@ class InnerTubeAccountClient(
                 .header("Authorization", buildFullAuthHeader(current.cookieHeader, current.sapisid))
                 .header("X-Origin", ORIGIN)
                 .header("X-Goog-AuthUser", "0")
+                .header("X-Goog-Api-Format-Version", "2")
+                .header("X-Youtube-Client-Name", "1")
+                .header("X-Youtube-Client-Version", WEB_CLIENT_VERSION)
                 .build()
             trackingClient.newCall(req).execute().close()
         }
@@ -1519,15 +1670,110 @@ class InnerTubeAccountClient(
         }
     }
 
-    suspend fun getHomeFeed(): Result<List<VideoItem>> = browse("FEwhat_to_watch")
+    suspend fun getHomeFeed(): Result<List<VideoItem>> = getAccountHomePage().map { it.videos }
+
+    /**
+     * Fetches the real signed-in YouTube Home feed (`FEwhat_to_watch`), including personalized
+     * topic chips (`feedFilterChipBarRenderer`) and the scroll `continuation` token.
+     * Pass [continuationToken] for scroll pagination or when tapping a personalized chip.
+     */
+    suspend fun getAccountHomePage(continuationToken: String? = null): Result<AccountHomePage> =
+        browseRaw(
+            browseId = if (continuationToken.isNullOrBlank()) "FEwhat_to_watch" else null,
+            continuationToken = continuationToken
+        ).map { body -> parseAccountHomePageJson(body) }
+
+    /**
+     * Fetches all channels the signed-in Google account is subscribed to via `FEchannels`,
+     * following continuation pages so large subscription lists stay completely in sync.
+     */
+    suspend fun getSubscribedChannels(): Result<List<ChannelItem>> = withContext(Dispatchers.IO) {
+        val collected = LinkedHashMap<String, ChannelItem>()
+        var nextToken: String? = null
+        var firstError: Throwable? = null
+        for (page in 0 until 10) {
+            val res = browseRaw(
+                browseId = if (page == 0) "FEchannels" else null,
+                continuationToken = if (page == 0) null else nextToken
+            )
+            if (res.isFailure) {
+                if (page == 0) firstError = res.exceptionOrNull()
+                break
+            }
+            val (channels, token) = parseChannelsFromBrowseJson(res.getOrThrow())
+            channels.forEach { collected.putIfAbsent(it.id, it) }
+            if (token.isNullOrBlank() || token == nextToken) break
+            nextToken = token
+        }
+        if (collected.isEmpty() && firstError != null) {
+            Result.failure(firstError)
+        } else {
+            Result.success(collected.values.toList())
+        }
+    }
+
+    /** Subscribes or unsubscribes on the signed-in YouTube account via `/youtubei/v1/subscription/subscribe` and `unsubscribe`. */
+    suspend fun setChannelSubscribed(channelId: String, subscribed: Boolean): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val current = sessionStore.session.value
+                ?: return@withContext Result.failure(IllegalStateException("Not signed in"))
+            if (channelId.isBlank() || current.cookieHeader.isBlank()) {
+                return@withContext Result.failure(IllegalArgumentException("Invalid channel or session"))
+            }
+            runCatching {
+                val payload = """
+                    {
+                      "context": {
+                        "client": {
+                          "clientName": "WEB",
+                          "clientVersion": "$WEB_CLIENT_VERSION",
+                          "hl": "en",
+                          "gl": "US"
+                        }
+                      },
+                      "channelIds": ["$channelId"]
+                    }
+                """.trimIndent()
+                val req = Request.Builder()
+                    .url(if (subscribed) SUBSCRIBE_URL else UNSUBSCRIBE_URL)
+                    .post(payload.toRequestBody(JSON_MEDIA))
+                    .header("User-Agent", OkHttpDownloader.USER_AGENT)
+                    .header("Origin", ORIGIN)
+                    .header("Referer", "$ORIGIN/channel/$channelId")
+                    .header("Cookie", current.cookieHeader)
+                    .header("Authorization", buildFullAuthHeader(current.cookieHeader, current.sapisid))
+                    .header("X-Origin", ORIGIN)
+                    .header("X-Goog-AuthUser", "0")
+                    .header("X-Youtube-Client-Name", "1")
+                    .header("X-Youtube-Client-Version", WEB_CLIENT_VERSION)
+                    .build()
+                okHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) error("Subscription HTTP ${resp.code}")
+                }
+            }
+        }
+
     suspend fun getSubscriptionsFeed(): Result<List<VideoItem>> = browse("FEsubscriptions")
     suspend fun getHistoryFeed(): Result<List<VideoItem>> = browse("FEhistory")
 
-    private suspend fun browse(browseId: String): Result<List<VideoItem>> = withContext(Dispatchers.IO) {
+    private suspend fun browse(browseId: String): Result<List<VideoItem>> =
+        browseRaw(browseId = browseId, continuationToken = null).map { parseVideosFromBrowseJson(it) }
+
+    private suspend fun browseRaw(
+        browseId: String?,
+        continuationToken: String?
+    ): Result<String> = withContext(Dispatchers.IO) {
         val currentSession = sessionStore.session.value
             ?: return@withContext Result.failure(IllegalStateException("Not signed in"))
 
         runCatching {
+            val targetField = if (!continuationToken.isNullOrBlank()) {
+                val encoded = Json.encodeToString(kotlinx.serialization.serializer<String>(), continuationToken)
+                """"continuation": $encoded"""
+            } else {
+                val id = browseId ?: error("Missing browseId and continuationToken")
+                """"browseId": "$id""""
+            }
             val payload = """
                 {
                   "context": {
@@ -1538,7 +1784,7 @@ class InnerTubeAccountClient(
                       "gl": "US"
                     }
                   },
-                  "browseId": "$browseId"
+                  $targetField
                 }
             """.trimIndent()
 
@@ -1559,8 +1805,7 @@ class InnerTubeAccountClient(
 
             okHttpClient.newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) error("InnerTube HTTP ${resp.code}")
-                val body = resp.body?.string().orEmpty()
-                parseVideosFromBrowseJson(body)
+                resp.body?.string().orEmpty()
             }
         }
     }

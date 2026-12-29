@@ -345,6 +345,8 @@ private fun SadafTubeRoot(
     val savedSession by container.sessionStore.savedSession.collectAsState()
     val recentSearches by container.settingsRepository.recentSearchesFlow.collectAsState(initial = emptyList())
     val localPlaylists by container.libraryRepository.observePlaylists().collectAsState(initial = emptyList())
+    val watchHistory by container.libraryRepository.observeHistory().collectAsState(initial = emptyList())
+    val watchedVideoIds = remember(watchHistory) { watchHistory.map { it.id }.toHashSet() }
 
     LaunchedEffect(pendingPlaylistDeepLink) {
         if (!pendingPlaylistDeepLink.isNullOrBlank()) {
@@ -373,6 +375,19 @@ private fun SadafTubeRoot(
     LaunchedEffect(session?.sapisid, session?.accountName) {
         if (session != null && session?.accountName.isNullOrBlank()) {
             container.accountClient.fetchAndStoreAccountProfile()
+        }
+    }
+
+    // Automatically sync signed-in YouTube subscriptions into Room so ChannelScreen and Player show "Subscribed"
+    LaunchedEffect(isSignedIn, session?.sapisid) {
+        if (isSignedIn) {
+            runCatching {
+                container.accountClient.getSubscribedChannels().onSuccess { channels ->
+                    if (channels.isNotEmpty()) {
+                        container.libraryRepository.importSubscriptions(channels)
+                    }
+                }
+            }
         }
     }
 
@@ -539,7 +554,9 @@ private fun SadafTubeRoot(
                         onSaveToPlaylist = { saveToPlaylistTarget = it },
                         onPlaylistClick = { plId -> navController.navigate(Routes.playlistRoute(plId)) },
                         onChannelClick = { chId -> navController.navigate(Routes.channelRoute(chId)) },
+                        accountHomeLoader = { token -> container.accountClient.getAccountHomePage(token) },
                         accountFeedLoader = { container.accountClient.getHomeFeed() },
+                        watchedVideoIds = watchedVideoIds,
                         accountAvatarUrl = if (isSignedIn) session?.accountAvatarUrl else null,
                         isSignedIn = isSignedIn
                     )
@@ -655,7 +672,12 @@ private fun SadafTubeRoot(
                         onPlayNext = enqueueVideoNext,
                         onPlayAudioOnly = playVideoAudioOnly,
                         onDownloadVideo = { downloadTarget = it },
-                        onSaveToPlaylist = { saveToPlaylistTarget = it }
+                        onSaveToPlaylist = { saveToPlaylistTarget = it },
+                        onToggleSubscribe = { chId, sub ->
+                            if (isSignedIn) {
+                                scope.launch { container.accountClient.setChannelSubscribed(chId, sub) }
+                            }
+                        }
                     )
                 }
                 composable(
@@ -811,6 +833,11 @@ private fun SadafTubeRoot(
                 onToggleLike = { videoId, liked ->
                     if (isSignedIn) {
                         scope.launch { container.accountClient.setVideoLiked(videoId, liked) }
+                    }
+                },
+                onToggleSubscribe = { chId, sub ->
+                    if (isSignedIn) {
+                        scope.launch { container.accountClient.setChannelSubscribed(chId, sub) }
                     }
                 },
                 onToggleAutoplay = { enabled ->
